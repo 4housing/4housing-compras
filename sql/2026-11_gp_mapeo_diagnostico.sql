@@ -32,3 +32,24 @@ where o.oc_numero::text like '%31893%';
 select r.*
 from public.compras_gp_reparto r
 where r.firma like '%31893%';
+
+-- 5) Igual que la 3 pero con el proyecto de cada regla (para ver a qué obra pertenece cada una) y la clave completa.
+select p.codigo, p.nombre as proyecto, m.tipo, m.clave, m.seccion
+from public.compras_gp_mapeo m
+left join public.compras_gp_proyectos p on p.id = m.proyecto_id
+where m.tipo = 'costeo' and upper(m.clave) like 'LOGISTICA INTER%'
+order by p.codigo;
+
+-- 6) Reglas que mandan algo a una sección "montaje" (de dónde pudo venir "Logística y montaje").
+select p.codigo, p.nombre as proyecto, m.tipo, m.clave, m.seccion
+from public.compras_gp_mapeo m
+left join public.compras_gp_proyectos p on p.id = m.proyecto_id
+where m.seccion ilike '%montaje%'
+order by p.codigo, m.tipo, m.clave;
+
+-- 7) Secciones del presupuesto de los dos proyectos (¿existe "Logística y montaje" en alguno?).
+select p.codigo, s.seccion, s.ambito
+from public.compras_gp_presupuesto s
+left join public.compras_gp_proyectos p on p.id = s.proyecto_id
+where p.codigo in ('IF4417') or p.codigo like 'OE-V-4432%'
+order by p.codigo, s.seccion;
