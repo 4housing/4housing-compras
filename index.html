@@ -7971,13 +7971,15 @@ function gpRenderTablero(){
   // al filtrar por sección, incluir también los renglones repartidos que aportan a esa sección
   const detalleBase=(GP.oc||[]).filter(o=>{ if(!filtro) return true; const al=repByFirma[gpFirma(o)]; if(al) return al.some(r=>r.seccion===filtro); return o.seccion===filtro; });
   // Filtros tipo Excel + orden por columna (estándar Mica)
-  const secVal=o=>{ const al=repByFirma[gpFirma(o)]; return (al&&al.length)?'(repartido)':(o.seccion||'Sin clasificar'); };
+  const secVal=o=>{ const al=repByFirma[gpFirma(o)]; return (al&&al.length)?'(repartido)':(o.seccion||'Sin clasificar'); };   // para ordenar
+  // Para el filtro Excel: un renglón repartido figura en "(repartido)" Y en cada sección destino (así aparece al filtrar por la sección).
+  const secVals=o=>{ const al=repByFirma[gpFirma(o)]; if(!(al&&al.length)) return o.seccion||'Sin clasificar'; return ['(repartido)'].concat([...new Set(al.map(r=>r.seccion))]); };
   xlfRegister('gpdet', { rows:()=>detalleBase, onChange:gpRenderTablero, dateVal:o=>o.fecha||'',
     val:(o,col)=>{
       if(col==='oc') return nroOCTango(o.oc_numero)||'(sin N°)';
       if(col==='prov') return o.proveedor_cod||'(sin proveedor)';
       if(col==='rubro') return o.subrubro||o.rubro||o.costeo_tag||'(sin)';
-      if(col==='sec') return secVal(o);
+      if(col==='sec') return secVals(o);
       if(col==='estado') return o.estado_oc||'(sin estado)';
       if(col==='desvio') return o.desvio||'(sin desvío)';
       return '';
@@ -10747,9 +10749,9 @@ function xlfHasAny(ns){ return Object.keys(XLF_STORE[ns]||{}).length>0 || !!(XLF
 function xlfPass(ns,row){
   const def=XLF_DEF[ns], f=XLF_STORE[ns]||{};
   if(def.dateVal && XLF_DATE[ns]){ const d=def.dateVal(row)||''; if(XLF_DATE[ns].desde && d<XLF_DATE[ns].desde) return false; if(XLF_DATE[ns].hasta && d>XLF_DATE[ns].hasta) return false; }
-  return Object.keys(f).every(col=>{ const allow=f[col]; if(!allow||!allow.length) return true; return allow.includes(def.val(row,col)); });
+  return Object.keys(f).every(col=>{ const allow=f[col]; if(!allow||!allow.length) return true; const v=def.val(row,col); return Array.isArray(v) ? v.some(x=>allow.includes(x)) : allow.includes(v); });   // val() puede devolver un array (renglón con varios valores, ej. repartido entre secciones)
 }
-function xlfUnique(ns,col){ const s=new Set(); XLF_DEF[ns].rows().forEach(row=>{ const v=XLF_DEF[ns].val(row,col); if(v) s.add(v); }); return [...s].sort((a,b)=>String(a).localeCompare(String(b),'es',{numeric:true})); }
+function xlfUnique(ns,col){ const s=new Set(); XLF_DEF[ns].rows().forEach(row=>{ const v=XLF_DEF[ns].val(row,col); (Array.isArray(v)?v:[v]).forEach(x=>{ if(x) s.add(x); }); }); return [...s].sort((a,b)=>String(a).localeCompare(String(b),'es',{numeric:true})); }
 function xlfTh(ns,label,col){
   const opener = col==='__fecha__' ? ("xlfOpenDate('"+ns+"',event)") : ("xlfOpen('"+ns+"','"+col+"',event)");
   return '<th style="white-space:nowrap">'+esc(label)+' <button class="xlfbtn" onclick="'+opener+'" title="Filtrar" style="border:none;background:none;cursor:pointer;padding:0 2px;font-size:11px;color:'+(xlfActive(ns,col)?'var(--olive-deep)':'var(--muted)')+'">▾</button></th>';
