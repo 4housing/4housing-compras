@@ -17252,20 +17252,26 @@ async function renderEvalProv(){
     if(current!=='evalprov' || EVALPROV.tab!=='politica') return;
   }
   // Clasificar proveedores: igual, las tablas de criticidad se cargan recién al abrir la solapa.
-  if(EVALPROV.tab==='clasif' && !EPUSO){
+  if((EVALPROV.tab==='clasif'||EVALPROV.tab==='agenda') && !EPUSO){
+    const tab1=EVALPROV.tab;
     C().innerHTML='<div class="empty">Cargando proveedores de los proyectos…</div>';
     await evalProvUsoLoad();
-    if(current!=='evalprov' || EVALPROV.tab!=='clasif') return;
+    if(current!=='evalprov' || EVALPROV.tab!==tab1) return;
   }
-  if((EVALPROV.tab==='clasif'||EVALPROV.tab==='criticidad'||EVALPROV.tab==='evaluarproy') && !EPCR){
+  if(EVALPROV.tab==='agenda' && !EPAG){
+    C().innerHTML='<div class="empty">Cargando la agenda…</div>';
+    await evalProvAgLoad();
+    if(current!=='evalprov' || EVALPROV.tab!=='agenda') return;
+  }
+  if((EVALPROV.tab==='clasif'||EVALPROV.tab==='criticidad'||EVALPROV.tab==='evaluarproy'||EVALPROV.tab==='agenda') && !EPCR){
     const tab0=EVALPROV.tab;
     C().innerHTML='<div class="empty">Cargando…</div>';
     await evalProvCritLoad();
     if(current!=='evalprov' || EVALPROV.tab!==tab0) return;
   }
-  const tabDefs=[['evaluaciones','Evaluaciones'],['evaluarproy','Evaluar proyecto'],['detalle','Detalle completo'],['criticos','Proveedores críticos'],['clasif','Clasificar proveedores'],['criticidad','Criticidad por rubro'],['informe','Informe anual'],['indicadores','Indicadores'],['cierre','Cierre por proyecto'],['politica','Política']];
+  const tabDefs=[['evaluaciones','Evaluaciones'],['evaluarproy','Evaluar proyecto'],['agenda','Agenda'],['detalle','Detalle completo'],['criticos','Proveedores críticos'],['clasif','Clasificar proveedores'],['criticidad','Criticidad por rubro'],['informe','Informe anual'],['indicadores','Indicadores'],['cierre','Cierre por proyecto'],['politica','Política']];
   const tabs='<div class="solp-tabs" style="flex-wrap:wrap">'+tabDefs.map(([k,lbl])=>'<button class="'+(EVALPROV.tab===k?'on':'')+'" style="white-space:nowrap" onclick="evalProvTab(\''+k+'\')">'+lbl+'</button>').join('')+'</div>';
-  const paginas={criticos:evalProvCriticosHtml, detalle:evalProvDetalleCrudoHtml, informe:evalProvInformeAnualHtml, indicadores:evalProvIndicadoresHtml, cierre:evalProvCierreProyHtml, politica:evalProvPoliticaHtml, clasif:evalProvClasifHtml, criticidad:evalProvCrvHtml, evaluarproy:evalProvEpHtml};
+  const paginas={criticos:evalProvCriticosHtml, detalle:evalProvDetalleCrudoHtml, informe:evalProvInformeAnualHtml, indicadores:evalProvIndicadoresHtml, cierre:evalProvCierreProyHtml, politica:evalProvPoliticaHtml, clasif:evalProvClasifHtml, criticidad:evalProvCrvHtml, evaluarproy:evalProvEpHtml, agenda:evalProvAgHtml};
   C().innerHTML = tabs + (paginas[EVALPROV.tab] ? paginas[EVALPROV.tab]() : evalProvEvalsHtml());
   if(EVALPROV.tab==='informe' && window.Chart){
     const rows=EVALPROV.rows.filter(r=>r.fecha);
@@ -18021,23 +18027,24 @@ async function evalProvCritLoad(){
 }
 // Proveedores usados en los proyectos registrados (Gestión de Proyectos): proyectos, monto en USD (como «Evaluar proyecto»)
 // y qué se les compró. Se carga una vez al abrir «Clasificar proveedores».
-let EPUSO=null;   // {por:{cod:{proys:Map, usd, nOc, nOg, tags, arts}}, nProyectos, error}
+let EPUSO=null;   // {por:{cod:{proys:Map, usd, nOc, nOg, tags, arts}}, proy:{idProyecto: cálculo de evalProvEpCalc}, nProyectos, error}
 async function evalProvUsoLoad(){
   try{
     const gpp=EVALPROV.gpProyectos||[];
     const ocs=(await sbFetchAll('/compras_gp_oc?select=proyecto_id,proveedor_cod,oc_numero,fecha,total_ars,estado_oc,cantidad_pedida,cantidad_pend_facturar,cantidad_facturada,costeo_tag,descripcion'))||[];
     const porProy={}; ocs.forEach(o=>{ (porProy[o.proyecto_id]=porProy[o.proyecto_id]||[]).push(o); });
-    const por={};
+    const por={}, proy={};
     gpp.forEach(p=>{
-      Object.values(evalProvEpCalc(p, porProy[p.id]||[]).por).forEach(g=>{
+      const Dp=evalProvEpCalc(p, porProy[p.id]||[]); proy[String(p.id)]=Dp;
+      Object.values(Dp.por).forEach(g=>{
         if(g.cod==='(sin proveedor)') return;
         const x=por[g.cod]||(por[g.cod]={proys:new Map(), usd:0, nOc:0, nOg:0, tags:{}, arts:{}});
         x.proys.set(String(p.id), p.nombre||p.codigo||String(p.id)); x.usd+=g.usd; x.nOc+=g.ocs.size; x.nOg+=g.ogs.size;
         ['tags','arts'].forEach(w=>{ for(const k in g[w]){ const y=x[w][k]||(x[w][k]={n:0,usd:0}); y.n+=g[w][k].n; y.usd+=g[w][k].usd; } });
       });
     });
-    EPUSO={ por, nProyectos:gpp.length, error:null };
-  }catch(e){ EPUSO={ por:{}, nProyectos:0, error:(e&&e.message)||String(e) }; }
+    EPUSO={ por, proy, nProyectos:gpp.length, error:null };
+  }catch(e){ EPUSO={ por:{}, proy:{}, nProyectos:0, error:(e&&e.message)||String(e) }; }
 }
 function evalProvCritIndex(){
   const E=EPCR; E.byId={}; E.eqPorRubroEval={}; E.eqPorCrit={}; E.prPorProv={};
@@ -18617,6 +18624,258 @@ function epEpExcel(){
   XLSX.writeFile(wb, 'EvaluarProyecto_'+String(D.p.codigo||D.p.nombre||'').replace(/[^\w-]+/g,'_')+'_'+new Date().toISOString().slice(0,10)+'.xlsx');
 }
 window.epEpExcel=epEpExcel;
+
+/* ================================================================
+   AGENDA — evaluaciones de proveedores críticos pendientes tras el cierre de un proyecto
+   Regla: al cerrarse un proyecto (estado «cerrado» en Gestión de Proyectos), el comprador y el responsable técnico
+   tienen 5 días hábiles para evaluar a los proveedores críticos contratados en él. Las tareas NO se guardan: se
+   calculan (proyecto cerrado + proveedor crítico con OC/OG + falta la evaluación de esa área para ese proyecto).
+   Tablas: compras_gp_proyectos.cerrado_en (la completa un trigger), compras_evalprov_feriados, _proy_resp y
+   _agenda_exenta (sql/2026-12_evalprov_agenda.sql). Los montos salen del cálculo de «Evaluar proyecto» (funciones de GP).
+   ================================================================ */
+const EVALPROV_AGENDA_DIAS=5;   // días hábiles desde el cierre
+let EPAG=null;                  // {cerr:{idProyecto: timestamptz}, fer:[{fecha,descripcion}], feriados:Set, resp:{idProyecto:{comprador,resp_tecnico}}, exentas:[], error, falta}
+const EPAGV={ vista:'pendientes', q:'', _shown:[] };
+const _epAgIso=d=>d.toISOString().slice(0,10);
+function epAgEsHabil(iso, fer){ const w=new Date(iso+'T00:00:00Z').getUTCDay(); return w!==0 && w!==6 && !fer.has(iso); }
+function epAgSumarHabiles(iso, n, fer){ const d=new Date(iso+'T00:00:00Z'); let k=0; while(k<n){ d.setUTCDate(d.getUTCDate()+1); if(epAgEsHabil(_epAgIso(d),fer)) k++; } return _epAgIso(d); }
+// Días hábiles en (a, b]; negativo si b es anterior a a
+function epAgHabilesEntre(a, b, fer){
+  if(a===b) return 0; const neg=b<a, d=new Date((neg?b:a)+'T00:00:00Z'), fin=new Date((neg?a:b)+'T00:00:00Z'); let n=0;
+  while(d<fin){ d.setUTCDate(d.getUTCDate()+1); if(epAgEsHabil(_epAgIso(d),fer)) n++; }
+  return neg?-n:n;
+}
+// Fecha (día) de un timestamp en horario de Argentina, para que un cierre de la noche no caiga en el día siguiente
+function epAgFechaLocal(ts){ return new Date(ts).toLocaleDateString('en-CA',{timeZone:'America/Argentina/Buenos_Aires'}); }
+async function evalProvAgLoad(){
+  const get=async(clave,path)=>{ try{ return (await sbFetchAll(path))||[]; }catch(e){ throw new Error(clave+'|'+((e&&e.message)||e)); } };
+  try{
+    const cer=await get('agenda','/compras_gp_proyectos?select=id,cerrado_en');
+    const fer=await get('agenda','/compras_evalprov_feriados?select=fecha,descripcion&order=fecha.asc');
+    const rsp=await get('agenda','/compras_evalprov_proy_resp?select=*');
+    const exe=await get('agenda','/compras_evalprov_agenda_exenta?select=*&order=id.asc');
+    const cerr={}; cer.forEach(r=>{ if(r.cerrado_en) cerr[String(r.id)]=r.cerrado_en; });
+    const resp={}; rsp.forEach(r=>{ resp[String(r.proyecto_id)]=r; });
+    EPAG={ cerr, fer, feriados:new Set(fer.map(f=>String(f.fecha).slice(0,10))), resp, exentas:exe, error:null };
+  }catch(e){ EPAG={ cerr:{}, fer:[], feriados:new Set(), resp:{}, exentas:[], error:String((e&&e.message)||e).replace(/^agenda\|/,'') }; }
+}
+// Tareas = por cada proyecto cerrado con fecha de cierre y cada proveedor CRÍTICO con compras en él, una por área (Compras / Técnico)
+function evalProvAgTareas(){
+  const hoy=solpHoy(), fer=EPAG.feriados, tareas=[], sinFecha=[], sinCodigo=[], sinClas={ n:0, usd:0, provs:new Set() };
+  (EVALPROV.gpProyectos||[]).filter(p=>p.estado==='cerrado').forEach(p=>{
+    const id=String(p.id), ts=EPAG.cerr[id];
+    if(!ts){ sinFecha.push(p); return; }
+    if(!p.codigo){ sinCodigo.push(p); return; }
+    const D=EPUSO.proy[id]; if(!D) return;
+    const cierre=epAgFechaLocal(ts), vence=epAgSumarHabiles(cierre,EVALPROV_AGENDA_DIAS,fer), evs=evalProvEpEvalsMap(p.codigo), rsp=EPAG.resp[id]||{};
+    Object.values(D.por).forEach(g=>{
+      if(g.cod==='(sin proveedor)') return;
+      const cd=evalProvCritDe(g.cod);
+      if(cd.crit==='Sin clasificar'||cd.crit==='Rubro sin analizar'){ sinClas.n++; sinClas.usd+=g.usd; sinClas.provs.add(g.cod); return; }
+      if(cd.crit!=='Crítico') return;
+      ['compras','proyectos'].forEach(area=>{
+        const e=evs[g.cod], hechas=e?(area==='compras'?e.c:e.t):[], ex=EPAG.exentas.find(x=>String(x.proyecto_id)===id&&x.proveedor_cod===g.cod&&x.area===area);
+        const dias=epAgHabilesEntre(hoy,vence,fer), fHecha=hechas.reduce((m,r)=>(r.fecha&&r.fecha>m)?r.fecha:m,'');
+        const estado = hechas.length?'Hecha' : ex?'Exenta' : hoy>vence?'Vencida' : dias<=2?'Por vencer' : 'En plazo';
+        tareas.push({ proyId:id, proy:p.nombre||p.codigo||id, proyCod:p.codigo, cierre, vence, cod:g.cod, nom:solpProvNom(g.cod)||g.cod, area, areaLbl:area==='compras'?'Compras':'Técnico',
+          resp:(area==='compras'?rsp.comprador:rsp.resp_tecnico)||'', rubros:cd.rubros, usd:g.usd, inc:D.totalUsd>0?g.usd/D.totalUsd:null,
+          estado, dias, fHecha, exId:ex?ex.id:null, exMotivo:ex?ex.motivo:'' });
+      });
+    });
+  });
+  return { tareas, sinFecha, sinCodigo, sinClas, hoy };
+}
+function epAgEstadoTxt(t){
+  if(t.estado==='Hecha') return 'Hecha'+(t.fHecha?' '+solpDMY(t.fHecha):'');
+  if(t.estado==='Exenta') return 'Exenta';
+  if(t.estado==='Vencida') return 'Vencida';
+  return t.dias===0?'Vence hoy':(t.dias===1?'Vence mañana':('Faltan '+t.dias+' días hábiles'));
+}
+const _epAgCls={ 'Vencida':'b-rojo', 'Por vencer':'b-ambar', 'En plazo':'b-gris', 'Hecha':'b-verde', 'Exenta':'b-gris' };
+function epAgSort(ev,k){
+  if(ev && ev.target && ev.target.closest && ev.target.closest('.xlfbtn,.col-resizer')) return;
+  const cur=SP_SORT.epag; SP_SORT.epag={k, dir:(cur&&cur.k===k&&cur.dir===1)?-1:1};
+  renderEvalProv();
+}
+window.epAgSort=epAgSort;
+function _epAgTh(label,col,k){ return _spTh('epag',label,col,k).replace('spSort(','epAgSort('); }
+function evalProvAgHtml(){
+  if(!EPCR) return '<div class="empty">Cargando…</div>';
+  if(EPCR.error || !EPCR.rubros.length) return evalProvClasifErrHtml();
+  if(!EPAG) return '<div class="empty">Cargando…</div>';
+  if(EPAG.error) return '<div class="card"><div class="empty">La Agenda todavía no está habilitada en la base. '+(ROLE.admin?'Falta correr <code>sql/2026-12_evalprov_agenda.sql</code> en el SQL Editor de Supabase.':'Pedile a un administrador que la habilite.')
+    +'<div style="font-size:11.5px;margin-top:8px">Detalle: '+esc(EPAG.error)+'</div><br><button class="btn ghost sm" onclick="EPAG=null;renderEvalProv()">Reintentar</button></div></div>';
+  const R=evalProvAgTareas(), todas=R.tareas, puede=canEvalProv(), admin=!!ROLE.admin, puedeRes=canClasifProv(), yo=MI_NOMBRE||'';
+  xlfRegister('epag',{ rows:()=>todas, onChange:renderEvalProv, dateVal:r=>r.vence||'', val:(r,col)=>{ const v=r[col]; return v==null||v===''?'(vacío)':String(v); } });
+  if(!SP_SORT.epag) SP_SORT.epag={k:'vence',dir:1};
+  const pend=r=>r.estado==='Vencida'||r.estado==='Por vencer'||r.estado==='En plazo', mias=r=>pend(r)&&yo&&r.resp===yo;
+  const cnt={ pendientes:todas.filter(pend).length, vencidas:todas.filter(r=>r.estado==='Vencida').length, porvencer:todas.filter(r=>r.estado==='Por vencer').length, mias:todas.filter(mias).length,
+    hechas:todas.filter(r=>r.estado==='Hecha').length, exentas:todas.filter(r=>r.estado==='Exenta').length, todas:todas.length };
+  const vistaOk={ pendientes:pend, vencidas:r=>r.estado==='Vencida', mias, hechas:r=>r.estado==='Hecha', exentas:r=>r.estado==='Exenta', todas:()=>true }[EPAGV.vista]||pend;
+  const q=_syncFold(EPAGV.q||'').split(/\s+/).filter(Boolean);
+  const shown=_spOrdenar('epag', todas.filter(r=>vistaOk(r)&&xlfPass('epag',r)&&(!q.length||q.every(w=>_syncFold(r.proy+' '+r.cod+' '+r.nom+' '+r.resp+' '+r.rubros).includes(w)))),
+    { proy:r=>r.proy, vence:r=>r.vence, estado:r=>(r.estado==='Vencida'?'0':r.estado==='Por vencer'?'1':r.estado==='En plazo'?'2':'3')+r.vence, nom:r=>r.nom, areaLbl:r=>r.areaLbl, resp:r=>r.resp, rubros:r=>r.rubros, usd:r=>r.usd, inc:r=>r.inc });
+  EPAGV._shown=shown;
+  const chip=(k,l)=>'<button class="btn sm'+(EPAGV.vista===k?'':' ghost')+'" onclick="EPAGV.vista=\''+k+'\';renderEvalProv()">'+l+' ('+cnt[k]+')</button>';
+  const stat=(t,v,s,col)=>'<div style="flex:1;min-width:150px;border:1px solid var(--line);border-radius:10px;background:#fff;padding:10px 14px"><div style="font-size:11px;color:var(--muted);font-weight:600">'+t+'</div><div style="font-size:20px;font-weight:700;margin-top:2px;'+(col?'color:'+col:'')+'">'+v+'</div><div style="font-size:11.5px;color:var(--muted);margin-top:2px">'+s+'</div></div>';
+  const resumen='<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">'
+    +stat('Vencidas',cnt.vencidas,'pasaron los '+EVALPROV_AGENDA_DIAS+' días hábiles del cierre',cnt.vencidas?'#b4554e':'')
+    +stat('Por vencer',cnt.porvencer,'vencen hoy o en los próximos 2 días hábiles')
+    +stat('En plazo',cnt.pendientes-cnt.vencidas-cnt.porvencer,'pendientes con más de 2 días hábiles')
+    +stat('Hechas',cnt.hechas,'ya tienen la evaluación de esa área')
+    +(yo?stat('Mis pendientes',cnt.mias,'asignadas a '+esc(yo)):'')+'</div>';
+  // Pendientes por persona
+  const porPers={}; todas.filter(pend).forEach(r=>{ const k=(r.resp||'Sin asignar')+' · '+r.areaLbl; const x=porPers[k]||(porPers[k]={k,v:0,p:0}); x.p++; if(r.estado==='Vencida') x.v++; });
+  const personas=Object.values(porPers).sort((a,b)=>b.v-a.v||b.p-a.p);
+  const personasHtml=personas.length?'<div style="margin-bottom:12px;font-size:12.5px;line-height:1.7"><strong>Pendientes por persona:</strong> '+personas.map(x=>'<span class="badge '+(x.v?'b-rojo':'b-gris')+'" style="margin-right:4px">'+esc(x.k)+' — '+x.p+(x.v?' ('+x.v+' vencidas)':'')+'</span>').join('')+'</div>':'';
+  const avisos=[];
+  if(!EPAG.fer.length) avisos.push('No hay feriados cargados: los días hábiles se cuentan de lunes a viernes.'+(admin?' Cargalos con «Feriados».':''));
+  const nP=R.sinClas.provs.size, nF=R.sinFecha.length, nC=R.sinCodigo.length;
+  if(R.sinClas.n) avisos.push('En proyectos cerrados hay '+nP+(nP===1?' proveedor sin clasificar':' proveedores sin clasificar')+' (US$ '+fmtNum(R.sinClas.usd,0)+'): '+(nP===1?'no genera tareas':'no generan tareas')+' hasta clasificarlo'+(nP===1?'':'s')+'.');
+  if(nF) avisos.push(nF+(nF===1?' proyecto ya cerrado no tiene fecha de cierre, así que no genera tareas':' proyectos ya cerrados no tienen fecha de cierre, así que no generan tareas')+': fijale la fecha abajo, o dejalo así para no hacer seguimiento.');
+  if(nC) avisos.push(nC+(nC===1?' proyecto cerrado no tiene':' proyectos cerrados no tienen')+' código de obra vinculado en Gestión de Proyectos: no se '+(nC===1?'puede seguir':'pueden seguir')+' ('+R.sinCodigo.map(p=>p.nombre||p.id).slice(0,4).join(', ')+(nC>4?'…':'')+').');
+  if(EPUSO&&EPUSO.error) avisos.push('No se pudieron leer las OC de los proyectos ('+EPUSO.error+'): la Agenda puede estar incompleta.');
+  const tr=shown.map((r,i)=>{
+    const acc=(r.estado==='Hecha')?'':(r.estado==='Exenta'
+      ? (admin?'<button class="btn ghost sm" onclick="epAgDesexentar('+r.exId+')">Quitar exención</button>':'')
+      : (puede?'<button class="btn ghost sm" onclick="epAgEvaluar('+i+')">Evaluar</button> ':'')+(admin?'<button class="btn ghost sm" onclick="epAgEximir('+i+')">Eximir</button>':''));
+    return '<tr><td style="white-space:nowrap">'+acc+'</td><td class="tx-largo" style="max-width:150px" title="'+esc(r.proy+(r.proyCod?' ('+r.proyCod+')':''))+'">'+esc(r.proy)+'</td>'
+      +'<td style="white-space:nowrap" title="Cerró el '+esc(solpDMY(r.cierre))+'">'+esc(solpDMY(r.vence))+'</td>'
+      +'<td style="white-space:nowrap"><span class="badge '+_epAgCls[r.estado]+'" title="'+esc(r.exMotivo||'')+'">'+esc(epAgEstadoTxt(r))+'</span></td>'
+      +'<td class="tx-largo" style="max-width:190px" title="'+esc(r.cod+' · '+r.nom)+'">'+esc(r.nom)+'</td><td>'+esc(r.areaLbl)+'</td>'
+      +'<td class="tx-largo" style="max-width:150px" title="'+esc(r.resp||'Sin asignar')+'">'+(r.resp?esc(r.resp):'<span style="color:var(--muted)">Sin asignar</span>')+'</td>'
+      +'<td class="tx-largo" style="max-width:150px" title="'+esc(r.rubros)+'">'+esc(r.rubros)+'</td>'
+      +'<td style="text-align:right">'+fmtNum(r.usd,0)+'</td><td style="text-align:right">'+(r.inc==null?'—':gpPct(r.inc))+'</td></tr>';
+  }).join('') || '<tr><td colspan="10" style="text-align:center;padding:20px;color:var(--muted)">'+(EPAGV.vista==='pendientes'?'No hay evaluaciones pendientes.':'Nada con estos filtros.')+'</td></tr>';
+  // Proyectos cerrados: fecha de cierre y responsables
+  const cerrados=(EVALPROV.gpProyectos||[]).filter(p=>p.estado==='cerrado').slice().sort((a,b)=>String(a.nombre||'').localeCompare(String(b.nombre||''),'es'));
+  const pendPorProy={}; todas.filter(pend).forEach(r=>{ pendPorProy[r.proyId]=(pendPorProy[r.proyId]||0)+1; });
+  const cerHtml=cerrados.length?'<div class="tbl-hscroll tbl-compact" style="max-height:44vh"><table class="grid tbl-ajustada" id="tblEvalProvAgProy"><thead><tr><th></th><th>Proyecto</th><th>Cerró</th><th>Vence el plazo</th><th>Comprador</th><th>Responsable técnico</th><th>Pendientes</th></tr></thead><tbody>'
+    +cerrados.map(p=>{ const id=String(p.id), ts=EPAG.cerr[id], rs=EPAG.resp[id]||{}, cierre=ts?epAgFechaLocal(ts):'';
+      return '<tr><td style="white-space:nowrap">'+(puedeRes?'<button class="btn ghost sm" onclick="openEpAgResp(\''+esc(id)+'\')">Responsables</button> <button class="btn ghost sm" onclick="openEpAgFecha(\''+esc(id)+'\')">'+(ts?'Cambiar fecha':'Fijar fecha')+'</button>':'')+'</td>'
+        +'<td class="tx-largo" style="max-width:200px" title="'+esc(p.nombre||'')+'">'+esc(p.nombre||p.codigo||id)+(p.codigo?' <span style="color:var(--muted);font-size:11px">'+esc(p.codigo)+'</span>':'')+'</td>'
+        +'<td>'+(ts?esc(solpDMY(cierre)):'<span style="color:var(--muted)">sin fecha</span>')+'</td><td>'+(ts?esc(solpDMY(epAgSumarHabiles(cierre,EVALPROV_AGENDA_DIAS,EPAG.feriados))):'—')+'</td>'
+        +'<td>'+(rs.comprador?esc(rs.comprador):'<span style="color:var(--muted)">—</span>')+'</td><td>'+(rs.resp_tecnico?esc(rs.resp_tecnico):'<span style="color:var(--muted)">—</span>')+'</td>'
+        +'<td style="text-align:right">'+(pendPorProy[id]||0)+'</td></tr>'; }).join('')+'</tbody></table></div>'
+    : '<div class="empty" style="padding:20px">Todavía no hay proyectos cerrados en Gestión de Proyectos.</div>';
+  return '<div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5">Cuando un proyecto pasa a <strong>cerrado</strong> en Gestión de Proyectos, el comprador y el responsable técnico tienen <strong>'+EVALPROV_AGENDA_DIAS+' días hábiles</strong> para evaluar a los proveedores críticos contratados en él. Una tarea queda hecha cuando existe la evaluación de esa área para ese proveedor en ese proyecto.</div>'
+    +resumen+personasHtml
+    +(avisos.length?'<div style="margin-bottom:12px;padding:9px 12px;border-radius:8px;background:#fff6e5;border:1px solid #f0d9a8;font-size:12.5px;line-height:1.55">'+avisos.map(a=>'<div>'+esc(a)+'</div>').join('')+'</div>':'')
+    +'<div class="card"><div class="card-h" style="flex-wrap:wrap;gap:10px"><h3 style="margin:0">Evaluaciones a hacer</h3><span class="meta">'+(shown.length!==todas.length?shown.length+' de ':'')+todas.length+' tareas</span>'
+    +'<span style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+xlfClearAllBtn('epag').replace('margin-left:auto','')+(admin?'<button class="btn ghost sm" onclick="openEpAgFeriados()">Feriados</button>':'')
+    +'<button class="btn ghost sm" onclick="tblAutofit(\'#tblEvalProvAg\')">Auto-ajustar columnas</button><button class="btn ghost sm" onclick="epAgExcel()">Exportar a Excel</button></span></div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:10px 16px">'+chip('pendientes','Pendientes')+chip('vencidas','Vencidas')+(yo?chip('mias','Mis pendientes'):'')+chip('hechas','Hechas')+chip('exentas','Eximidas')+chip('todas','Todas')
+    +'<input value="'+esc(EPAGV.q)+'" placeholder="Buscar proyecto, proveedor o responsable…" onchange="EPAGV.q=this.value;renderEvalProv()" style="border:1px solid var(--line-strong);border-radius:8px;padding:5px 8px;font-size:12.5px;width:260px;margin-left:8px"></div>'
+    +'<div class="tbl-hscroll tbl-compact" style="max-height:60vh"><table class="grid tbl-ajustada" id="tblEvalProvAg"><thead><tr><th></th>'
+    +_epAgTh('Proyecto','proy','proy')+_epAgTh('Vence','__fecha__','vence')+_epAgTh('Estado','estado','estado')+_epAgTh('Proveedor','nom','nom')+_epAgTh('Área','areaLbl','areaLbl')+_epAgTh('Responsable','resp','resp')+_epAgTh('Rubro(s)','rubros','rubros')+_epAgTh('US$',null,'usd')+_epAgTh('Incid.',null,'inc')
+    +'</tr></thead><tbody>'+tr+'</tbody></table></div></div>'
+    +'<div class="card" style="margin-top:14px"><div class="card-h"><h3 style="margin:0">Proyectos cerrados, fecha de cierre y responsables</h3><span class="meta">'+cerrados.length+' proyectos</span></div>'
+    +'<div style="font-size:12px;color:var(--muted);padding:10px 16px;line-height:1.5">La fecha de cierre se completa sola cuando un proyecto pasa a «cerrado». Los que ya estaban cerrados antes de la Agenda no la tienen: fijásela para que generen tareas. Comprador y responsable técnico se cargan a mano por ahora; sin ellos, la tarea figura «Sin asignar».</div>'
+    +cerHtml+'</div>';
+}
+function epAgEvaluar(i){
+  const r=(EPAGV._shown||[])[i]; if(!r) return;
+  if(!canEvalProv()){ toast('No tenés permiso para cargar evaluaciones.'); return; }
+  if(!(DIC.proveedores||[]).some(x=>x.codigo===r.cod)){ toast('Este proveedor no está en el diccionario: no se puede evaluar desde acá.'); return; }
+  openEvalProvForm(null,{ proveedor_cod:r.cod, obra_cod:r.proyCod||'', area:r.area, rubro:evalProvEpRubroEval(r.cod) });
+}
+window.epAgEvaluar=epAgEvaluar;
+function epAgExcel(){
+  if(!window.XLSX){ toast('No se pudo cargar la librería de Excel.'); return; }
+  const rows=(EPAGV._shown||[]).map(r=>({ 'Proyecto':r.proy, 'Código de obra':r.proyCod, 'Cerró':r.cierre, 'Vence':r.vence, 'Estado':epAgEstadoTxt(r), 'Proveedor':r.nom, 'Código proveedor':r.cod, 'Área':r.areaLbl, 'Responsable':r.resp||'Sin asignar', 'Rubro(s)':r.rubros, 'Monto US$':Math.round(r.usd*100)/100, 'Incidencia':r.inc==null?'':Math.round(r.inc*10000)/10000, 'Motivo de exención':r.exMotivo||'' }));
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Agenda');
+  XLSX.writeFile(wb, 'AgendaEvaluaciones_'+new Date().toISOString().slice(0,10)+'.xlsx');
+}
+window.epAgExcel=epAgExcel;
+const _epAgQuien=()=>MI_NOMBRE||(AUTH_USER&&AUTH_USER.email)||'';
+// Escritura común: recarga la agenda y vuelve a dibujar; si falla, muestra el error en el modal abierto.
+async function _epAgWrite(fn, okMsg, reabrir){
+  const msg=document.getElementById('epagMsg');
+  try{ await fn(); await evalProvAgLoad(); renderEvalProv(); if(reabrir) reabrir(); else closeModal(); if(okMsg) toast(okMsg); return true; }
+  catch(e){ if(msg){ msg.style.color='#b3261e'; msg.textContent='No se pudo guardar: '+(e.message||e); } else toast('No se pudo guardar: '+(e.message||e)); return false; }
+}
+/* ---- Eximir una tarea (solo administrador) ---- */
+function epAgEximir(i){
+  if(!ROLE.admin){ toast('Solo un administrador puede eximir una evaluación.'); return; }
+  const r=(EPAGV._shown||[])[i]; if(!r) return; window._EPAG_EX=r;
+  openModal('Eximir evaluación','<p style="margin:0 0 10px;font-size:13.5px;line-height:1.5">No hace falta evaluar a <strong>'+esc(r.nom)+'</strong> ('+esc(r.areaLbl)+') en <strong>'+esc(r.proy)+'</strong>. Queda registrado quién lo eximió y cuándo.</p>'
+    +'<div class="field"><label>Motivo (obligatorio)</label><textarea id="epag_mot" rows="3" placeholder="Ej.: proveedor único, trabajo de muy poco monto, ya evaluado en otro proyecto…"></textarea></div><div id="epagMsg" style="font-size:12px;color:var(--muted);margin-top:8px;min-height:16px"></div>',
+    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" onclick="epAgEximirGuardar()">Eximir</button>');
+}
+window.epAgEximir=epAgEximir;
+async function epAgEximirGuardar(){
+  const r=window._EPAG_EX; if(!r) return; const mot=document.getElementById('epag_mot').value.trim();
+  if(!mot){ toast('Poné el motivo.'); return; }
+  await _epAgWrite(()=>sbFetch('/compras_evalprov_agenda_exenta',{method:'POST',body:JSON.stringify({ proyecto_id:r.proyId, proveedor_cod:r.cod, area:r.area, motivo:mot, exento_por:_epAgQuien() }),prefer:'return=minimal'}), 'Eximida');
+}
+window.epAgEximirGuardar=epAgEximirGuardar;
+async function epAgDesexentar(id){
+  if(!ROLE.admin){ toast('Solo un administrador puede quitar una exención.'); return; }
+  await _epAgWrite(()=>sbFetch('/compras_evalprov_agenda_exenta?id=eq.'+id,{method:'DELETE',prefer:'return=minimal'}), 'Exención quitada');
+}
+window.epAgDesexentar=epAgDesexentar;
+/* ---- Comprador y responsable técnico de un proyecto ---- */
+function openEpAgResp(id){
+  if(!canClasifProv()){ toast('No tenés permiso para asignar responsables.'); return; }
+  const p=(EVALPROV.gpProyectos||[]).find(x=>String(x.id)===String(id)); if(!p) return;
+  const rs=EPAG.resp[String(id)]||{}, nombres=(USUARIOS||[]).filter(u=>u.nombre).map(u=>u.nombre).sort((a,b)=>a.localeCompare(b,'es')), compr=(USUARIOS||[]).filter(u=>u.nombre&&u.es_comprador).map(u=>u.nombre).sort((a,b)=>a.localeCompare(b,'es'));
+  const opts=(lista,cur)=>'<option value="">— sin asignar —</option>'+(cur&&!lista.includes(cur)?'<option selected>'+esc(cur)+'</option>':'')+lista.map(n=>'<option'+(n===cur?' selected':'')+'>'+esc(n)+'</option>').join('');
+  openModal('Responsables del proyecto','<div style="margin-bottom:10px"><strong>'+esc(p.nombre||p.codigo||id)+'</strong></div>'
+    +'<div class="field"><label>Comprador (evalúa por Compras)</label><select id="epag_comp">'+opts(compr,rs.comprador||'')+'</select></div>'
+    +'<div class="field"><label>Responsable técnico (evalúa por Técnico)</label><select id="epag_tec">'+opts(nombres,rs.resp_tecnico||'')+'</select></div>'
+    +'<div style="font-size:11.5px;color:var(--muted)">Por ahora se cargan a mano. Cada uno ve estas tareas en «Mis pendientes».</div><div id="epagMsg" style="font-size:12px;color:var(--muted);margin-top:8px;min-height:16px"></div>',
+    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" onclick="epAgRespGuardar(\''+esc(String(id).replace(/\\/g,'\\\\').replace(/'/g,"\\'"))+'\')">Guardar</button>');
+}
+window.openEpAgResp=openEpAgResp;
+async function epAgRespGuardar(id){
+  const body={ proyecto_id:String(id), comprador:document.getElementById('epag_comp').value||null, resp_tecnico:document.getElementById('epag_tec').value||null, actualizado_por:_epAgQuien(), actualizado_en:new Date().toISOString() };
+  await _epAgWrite(()=>sbFetch('/compras_evalprov_proy_resp',{method:'POST',body:JSON.stringify(body),prefer:'resolution=merge-duplicates,return=minimal'}), 'Guardado');
+}
+window.epAgRespGuardar=epAgRespGuardar;
+/* ---- Fecha de cierre de un proyecto ya cerrado ---- */
+function openEpAgFecha(id){
+  if(!canClasifProv()){ toast('No tenés permiso para cambiar la fecha de cierre.'); return; }
+  const p=(EVALPROV.gpProyectos||[]).find(x=>String(x.id)===String(id)); if(!p) return;
+  const ts=EPAG.cerr[String(id)], cur=ts?epAgFechaLocal(ts):'';
+  openModal('Fecha de cierre','<div style="margin-bottom:10px"><strong>'+esc(p.nombre||p.codigo||id)+'</strong></div>'
+    +'<div class="field"><label>Fecha en que se cerró el proyecto</label><input id="epag_fec" type="date" value="'+esc(cur)+'" max="'+esc(solpHoy())+'"></div>'
+    +'<div style="font-size:11.5px;color:var(--muted);line-height:1.5">Desde esta fecha corren los '+EVALPROV_AGENDA_DIAS+' días hábiles. Si la dejás vacía, el proyecto no genera tareas. Cuando un proyecto se cierra desde Gestión de Proyectos, la fecha se completa sola.</div><div id="epagMsg" style="font-size:12px;color:var(--muted);margin-top:8px;min-height:16px"></div>',
+    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" onclick="epAgFechaGuardar(\''+esc(String(id).replace(/\\/g,'\\\\').replace(/'/g,"\\'"))+'\')">Guardar</button>');
+}
+window.openEpAgFecha=openEpAgFecha;
+async function epAgFechaGuardar(id){
+  const f=document.getElementById('epag_fec').value;
+  if(f && f>solpHoy()){ toast('La fecha de cierre no puede ser futura.'); return; }
+  await _epAgWrite(()=>sbFetch('/compras_gp_proyectos?id=eq.'+encodeURIComponent(id),{method:'PATCH',body:JSON.stringify({ cerrado_en:f?(f+'T12:00:00-03:00'):null }),prefer:'return=minimal'}), 'Guardado');
+}
+window.epAgFechaGuardar=epAgFechaGuardar;
+/* ---- Feriados (solo administrador): no se trae ninguna lista, la carga una persona ---- */
+function openEpAgFeriados(){
+  if(!ROLE.admin){ toast('Solo un administrador puede cargar feriados.'); return; }
+  const lista=EPAG.fer.slice().sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
+  const body='<p style="margin:0 0 8px;font-size:13px;line-height:1.5">Los días hábiles se cuentan de lunes a viernes, salvo los feriados que cargues acá.</p>'
+    +'<div class="field"><label>Agregar feriados (uno por línea: <code>AAAA-MM-DD descripción</code>)</label><textarea id="epag_fer" rows="5" placeholder="2026-12-08 Inmaculada Concepción"></textarea></div>'
+    +'<div style="font-weight:700;font-size:12.5px;margin:10px 0 5px">Cargados ('+lista.length+')</div>'
+    +(lista.length?'<div style="max-height:200px;overflow:auto">'+lista.map(f=>'<div style="display:flex;align-items:center;gap:8px;padding:4px 8px;border:1px solid var(--line);border-radius:7px;margin-bottom:4px"><span style="width:90px">'+esc(solpDMY(String(f.fecha).slice(0,10)))+'</span><span style="flex:1;color:var(--muted)">'+esc(f.descripcion||'')+'</span><button class="iconbtn del" title="Quitar" onclick="epAgFeriadoQuitar(\''+esc(String(f.fecha).slice(0,10))+'\')">'+ICO.del+'</button></div>').join('')+'</div>':'<div style="color:var(--muted);font-size:13px">Todavía no hay feriados cargados.</div>')
+    +'<div id="epagMsg" style="font-size:12px;color:var(--muted);margin-top:8px;min-height:16px"></div>';
+  openModal('Feriados', body, '<button class="btn ghost" onclick="closeModal()">Cerrar</button><button class="btn" onclick="epAgFeriadosGuardar()">Agregar</button>');
+}
+window.openEpAgFeriados=openEpAgFeriados;
+async function epAgFeriadosGuardar(){
+  const msg=document.getElementById('epagMsg'), filas=[], malas=[];
+  document.getElementById('epag_fer').value.split('\n').map(s=>s.trim()).filter(Boolean).forEach(l=>{
+    const m=l.match(/^(\d{4}-\d{2}-\d{2})\s*(.*)$/); const ok=m && !isNaN(new Date(m[1]+'T00:00:00Z')) && _epAgIso(new Date(m[1]+'T00:00:00Z'))===m[1];
+    if(ok) filas.push({ fecha:m[1], descripcion:(m[2]||'').trim()||null, actualizado_por:_epAgQuien() }); else malas.push(l);
+  });
+  if(malas.length){ if(msg){ msg.style.color='#b3261e'; msg.textContent='Formato inválido en: '+malas.slice(0,3).join(' | ')+' (usá AAAA-MM-DD descripción)'; } return; }
+  if(!filas.length){ toast('Escribí al menos un feriado.'); return; }
+  await _epAgWrite(()=>sbFetch('/compras_evalprov_feriados',{method:'POST',body:JSON.stringify(filas),prefer:'resolution=merge-duplicates,return=minimal'}), 'Feriados guardados', openEpAgFeriados);
+}
+window.epAgFeriadosGuardar=epAgFeriadosGuardar;
+async function epAgFeriadoQuitar(f){
+  await _epAgWrite(()=>sbFetch('/compras_evalprov_feriados?fecha=eq.'+encodeURIComponent(f),{method:'DELETE',prefer:'return=minimal'}), 'Feriado quitado', openEpAgFeriados);
+}
+window.epAgFeriadoQuitar=epAgFeriadoQuitar;
 
 /* ================================================================
    POLÍTICA (PC-03) — resumen de la teoría, guardado en la base
