@@ -17166,8 +17166,19 @@ function _evalProvCierreCelda(rows, cat, rubroNombre){
 function _evalProvCierreRubrosConDatos(rows){
   return evalProvRubrosOrdenados().map(r=>r.nombre).filter(r=>EVALPROV_CATS.some(cat=>_evalProvCierreCelda(rows,cat,r)!=null));
 }
+// Proyectos que se ofrecen en "Cierre por proyecto": los dados de alta en Gestión de Proyectos (con
+// código de obra vinculado) más los que ya tienen evaluaciones cargadas. No se ofrece el maestro
+// completo de obras: se juntaban demasiados proyectos viejos. (El código de GP y el obra_cod de las
+// evaluaciones salen del mismo maestro de obras, por eso se cruzan por código exacto.)
+function evalProvObrasCierre(){
+  const dic={}; evalProvObrasDicTodos().forEach(o=>{ dic[o.cod]=o; });
+  const gpNom={}, cods=new Set();
+  (EVALPROV.gpProyectos||[]).forEach(p=>{ if(p.codigo){ cods.add(p.codigo); gpNom[p.codigo]=p.nombre; } });
+  (EVALPROV.rows||[]).forEach(r=>{ if(r.obra_cod) cods.add(r.obra_cod); });
+  return [...cods].map(c=>dic[c]||{cod:c, desc:gpNom[c]||c});
+}
 function evalProvCierreProyHtml(){
-  const obras=evalProvObrasDicTodos().slice().sort((a,b)=>a.desc.localeCompare(b.desc,'es'));
+  const obras=evalProvObrasCierre().sort((a,b)=>a.desc.localeCompare(b.desc,'es'));
   const rows=IC.obra?EVALPROV.rows.filter(r=>r.obra_cod===IC.obra):[];
   const rubroCols=evalProvRubrosOrdenados().map(r=>r.nombre);
   const fmtp=v=>v==null?'—':Math.round(v*100)+'%';
@@ -17204,12 +17215,14 @@ function evalProvCierreProyChart(){
 let IC={obra:null};
 
 async function evalProvLoad(){
-  const [evs, crit, rubros] = await Promise.all([
+  const [evs, crit, rubros, gpp] = await Promise.all([
     sbFetchAll('/compras_prov_evaluaciones?select=*&order=fecha.desc'),
     sbFetchAll('/compras_prov_criticos?select=*&order=proveedor_cod.asc'),
     sbFetchAll('/compras_evalprov_rubros?select=*&order=orden.asc'), // Rubro SIG propio de Evaluación (NO es el Rubro de Compras/SOLP — son dos listas distintas)
+    sbFetchAll('/compras_gp_proyectos?select=codigo,nombre,estado&order=nombre.asc').catch(()=>[]), // proyectos dados de alta en Gestión de Proyectos (para acotar el desplegable de Cierre por proyecto); si falla, no rompe la solapa
   ]);
   EVALPROV.rubros=rubros||[];
+  EVALPROV.gpProyectos=gpp||[];
   EVALPROV.rows=(evs||[]).map(r=>({...r, pct:evalProvPct(r), obra:r.obra_cod?evalProvObraNom(r.obra_cod):'', provNom:solpProvNom(r.proveedor_cod)}));
   const hoy=solpHoy();
   EVALPROV.criticos=(crit||[]).map(c=>{
