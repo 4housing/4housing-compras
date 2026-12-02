@@ -99,6 +99,16 @@ table.grid.solp-mx td{text-align:right;font-variant-numeric:tabular-nums;}
 .evalprov-q{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:#faf9f4;}
 .evalprov-q span{font-size:12.5px;flex:1;}
 .evalprov-q select{width:60px;flex:0 0 auto;}
+/* Solapa Política (Evaluación de Proveedores): texto que viene de la base, con formato mínimo */
+.pol-body{padding:14px 20px 16px;font-size:13.5px;line-height:1.55;color:var(--ink);}
+.pol-body p{margin:0 0 8px;} .pol-body p:last-child,.pol-body ul:last-child{margin-bottom:0;}
+.pol-body ul{margin:0 0 8px;padding-left:20px;} .pol-body li{margin:2px 0;}
+.pol-tbl{border-collapse:collapse;margin:4px 0 10px;font-size:13px;}
+.pol-tbl th,.pol-tbl td{border:1px solid var(--line);padding:6px 12px;text-align:left;vertical-align:top;}
+.pol-tbl th{background:#f4f1ea;font-weight:700;text-align:center;}
+.pol-nota{border-color:#e6d3a3;background:#fdf8ea;}
+.pol-nota .card-h{background:#f8efd2;border-bottom-color:#e6d3a3;}
+.pol-pie{padding:0 20px 12px;font-size:11.5px;color:var(--muted);}
 .solp-tabs button{border:1px solid var(--line-strong);background:#fff;border-radius:9px;padding:7px 14px;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;}
 .solp-tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink);}
 table.grid.solp-full td,table.grid.solp-full th{font-size:11px;padding:4px 8px;white-space:nowrap;}
@@ -17156,8 +17166,19 @@ function _evalProvCierreCelda(rows, cat, rubroNombre){
 function _evalProvCierreRubrosConDatos(rows){
   return evalProvRubrosOrdenados().map(r=>r.nombre).filter(r=>EVALPROV_CATS.some(cat=>_evalProvCierreCelda(rows,cat,r)!=null));
 }
+// Proyectos que se ofrecen en "Cierre por proyecto": los dados de alta en Gestión de Proyectos (con
+// código de obra vinculado) más los que ya tienen evaluaciones cargadas. No se ofrece el maestro
+// completo de obras: se juntaban demasiados proyectos viejos. (El código de GP y el obra_cod de las
+// evaluaciones salen del mismo maestro de obras, por eso se cruzan por código exacto.)
+function evalProvObrasCierre(){
+  const dic={}; evalProvObrasDicTodos().forEach(o=>{ dic[o.cod]=o; });
+  const gpNom={}, cods=new Set();
+  (EVALPROV.gpProyectos||[]).forEach(p=>{ if(p.codigo){ cods.add(p.codigo); gpNom[p.codigo]=p.nombre; } });
+  (EVALPROV.rows||[]).forEach(r=>{ if(r.obra_cod) cods.add(r.obra_cod); });
+  return [...cods].map(c=>dic[c]||{cod:c, desc:gpNom[c]||c});
+}
 function evalProvCierreProyHtml(){
-  const obras=evalProvObrasDicTodos().slice().sort((a,b)=>a.desc.localeCompare(b.desc,'es'));
+  const obras=evalProvObrasCierre().sort((a,b)=>a.desc.localeCompare(b.desc,'es'));
   const rows=IC.obra?EVALPROV.rows.filter(r=>r.obra_cod===IC.obra):[];
   const rubroCols=evalProvRubrosOrdenados().map(r=>r.nombre);
   const fmtp=v=>v==null?'—':Math.round(v*100)+'%';
@@ -17194,12 +17215,14 @@ function evalProvCierreProyChart(){
 let IC={obra:null};
 
 async function evalProvLoad(){
-  const [evs, crit, rubros] = await Promise.all([
+  const [evs, crit, rubros, gpp] = await Promise.all([
     sbFetchAll('/compras_prov_evaluaciones?select=*&order=fecha.desc'),
     sbFetchAll('/compras_prov_criticos?select=*&order=proveedor_cod.asc'),
     sbFetchAll('/compras_evalprov_rubros?select=*&order=orden.asc'), // Rubro SIG propio de Evaluación (NO es el Rubro de Compras/SOLP — son dos listas distintas)
+    sbFetchAll('/compras_gp_proyectos?select=codigo,nombre,estado&order=nombre.asc').catch(()=>[]), // proyectos dados de alta en Gestión de Proyectos (para acotar el desplegable de Cierre por proyecto); si falla, no rompe la solapa
   ]);
   EVALPROV.rubros=rubros||[];
+  EVALPROV.gpProyectos=gpp||[];
   EVALPROV.rows=(evs||[]).map(r=>({...r, pct:evalProvPct(r), obra:r.obra_cod?evalProvObraNom(r.obra_cod):'', provNom:solpProvNom(r.proveedor_cod)}));
   const hoy=solpHoy();
   EVALPROV.criticos=(crit||[]).map(c=>{
@@ -17222,9 +17245,15 @@ async function renderEvalProv(){
     try{ await evalProvLoad(); }catch(e){ C().innerHTML='<div class="empty" style="color:#b4554e">No se pudo cargar: '+esc(e.message)+'</div>'; return; }
   }
   if(current!=='evalprov') return;
-  const tabDefs=[['evaluaciones','Evaluaciones'],['detalle','Detalle completo'],['criticos','Proveedores críticos'],['informe','Informe anual'],['indicadores','Indicadores'],['cierre','Cierre por proyecto']];
+  // La Política no viaja con el resto: es texto de la base (compras_evalprov_politica) y se carga recién al abrir la solapa.
+  if(EVALPROV.tab==='politica' && !EVALPROV_POL){
+    C().innerHTML='<div class="empty">Cargando…</div>';
+    await evalProvPoliticaLoad();
+    if(current!=='evalprov' || EVALPROV.tab!=='politica') return;
+  }
+  const tabDefs=[['evaluaciones','Evaluaciones'],['detalle','Detalle completo'],['criticos','Proveedores críticos'],['informe','Informe anual'],['indicadores','Indicadores'],['cierre','Cierre por proyecto'],['politica','Política']];
   const tabs='<div class="solp-tabs">'+tabDefs.map(([k,lbl])=>'<button class="'+(EVALPROV.tab===k?'on':'')+'" onclick="evalProvTab(\''+k+'\')">'+lbl+'</button>').join('')+'</div>';
-  const paginas={criticos:evalProvCriticosHtml, detalle:evalProvDetalleCrudoHtml, informe:evalProvInformeAnualHtml, indicadores:evalProvIndicadoresHtml, cierre:evalProvCierreProyHtml};
+  const paginas={criticos:evalProvCriticosHtml, detalle:evalProvDetalleCrudoHtml, informe:evalProvInformeAnualHtml, indicadores:evalProvIndicadoresHtml, cierre:evalProvCierreProyHtml, politica:evalProvPoliticaHtml};
   C().innerHTML = tabs + (paginas[EVALPROV.tab] ? paginas[EVALPROV.tab]() : evalProvEvalsHtml());
   if(EVALPROV.tab==='informe' && window.Chart){
     const rows=EVALPROV.rows.filter(r=>r.fecha);
@@ -17950,6 +17979,107 @@ async function confirmDelEvalProvCritico(id){
   closeModal(); toast('Eliminado'); await evalProvLoad(); renderEvalProv();
 }
 window.confirmDelEvalProvCritico=confirmDelEvalProvCritico;
+
+/* ================================================================
+   POLÍTICA (PC-03) — resumen de la teoría, guardado en la base
+   Tabla: compras_evalprov_politica (sql/2026-12_evalprov_politica.sql). El TEXTO no está en este
+   archivo a propósito: index.html es público y el PC-03 se declara confidencial. Lo mantiene un
+   administrador desde esta misma solapa. Formato mínimo del cuerpo: párrafos separados por línea
+   en blanco, "- " para viñetas, **negrita** y tablas con "|".
+   ================================================================ */
+let EVALPROV_POL=null;   // null = todavía no se cargó · {rows:[...], error:null|'texto'}
+async function evalProvPoliticaLoad(){
+  try{ EVALPROV_POL={ rows:(await sbFetchAll('/compras_evalprov_politica?select=*&order=orden.asc,id.asc'))||[], error:null }; }
+  catch(e){ EVALPROV_POL={ rows:[], error:(e&&e.message)||String(e) }; }
+}
+// Mini formato → HTML. Todo pasa primero por esc(), así que el texto de la base nunca inyecta HTML.
+function evalProvMd(txt){
+  const inl=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>');
+  const L=String(txt==null?'':txt).replace(/\r/g,'').split('\n');
+  const esTabla=l=>/^\s*\|/.test(l), esVinieta=l=>/^\s*-\s+/.test(l);
+  let out='', i=0;
+  while(i<L.length){
+    if(!L[i].trim()){ i++; continue; }
+    if(esTabla(L[i])){
+      const filas=[];
+      while(i<L.length && esTabla(L[i])){ filas.push(L[i].trim().replace(/^\|/,'').replace(/\|$/,'').split('|').map(c=>c.trim())); i++; }
+      const datos=filas.filter(f=>!f.every(c=>/^:?-{2,}:?$/.test(c)));   // saca la fila separadora |---|---|
+      const cab=datos.shift()||[];
+      out+='<table class="pol-tbl"><thead><tr>'+cab.map(c=>'<th>'+inl(c)+'</th>').join('')+'</tr></thead><tbody>'
+        +datos.map(f=>'<tr>'+f.map(c=>'<td>'+inl(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+    }else if(esVinieta(L[i])){
+      const it=[]; while(i<L.length && esVinieta(L[i])){ it.push(L[i].replace(/^\s*-\s+/,'')); i++; }
+      out+='<ul>'+it.map(x=>'<li>'+inl(x)+'</li>').join('')+'</ul>';
+    }else{
+      const p=[]; while(i<L.length && L[i].trim() && !esTabla(L[i]) && !esVinieta(L[i])){ p.push(L[i].trim()); i++; }
+      out+='<p>'+inl(p.join(' '))+'</p>';
+    }
+  }
+  return out;
+}
+function evalProvPoliticaHtml(){
+  const P=EVALPROV_POL||{rows:[],error:null}, admin=!!ROLE.admin;
+  const reintentar='<br><br><button class="btn ghost sm" onclick="EVALPROV_POL=null;renderEvalProv()">Reintentar</button>';
+  if(P.error){
+    const sinTabla=/compras_evalprov_politica|schema cache|does not exist|PGRST205|404/i.test(P.error);
+    return '<div class="card"><div class="empty">'+(sinTabla
+      ? 'La solapa Política todavía no está habilitada en la base. '+(admin?'Falta correr <code>sql/2026-12_evalprov_politica.sql</code> en el SQL Editor de Supabase.':'Pedile a un administrador que la habilite.')
+      : 'No se pudo cargar la política: '+esc(P.error))+reintentar+'</div></div>';
+  }
+  const btnAdd=admin?'<button class="btn ghost sm" onclick="openEvalProvPoliticaForm()">'+ICO.plus+'Agregar sección</button>':'';
+  const pol=P.rows.filter(r=>r.tipo!=='nota'), notas=P.rows.filter(r=>r.tipo==='nota');
+  const card=r=>'<div class="card'+(r.tipo==='nota'?' pol-nota':'')+'" style="margin-top:14px"><div class="card-h"><h3>'+esc(r.titulo)+'</h3>'
+    +(admin?'<div class="row-actions"><button class="iconbtn" title="Editar" onclick="openEvalProvPoliticaForm('+r.id+')">'+ICO.edit+'</button></div>':'')+'</div>'
+    +'<div class="pol-body">'+evalProvMd(r.cuerpo)+'</div>'
+    +(r.actualizado_por?'<div class="pol-pie">Última edición: '+_spCuando({autor:r.actualizado_por,fecha:r.actualizado_en})+'</div>':'')+'</div>';
+  const cab='<div class="card"><div class="card-h"><h3>Política de evaluación de proveedores (PC-03)</h3>'+btnAdd+'</div>'
+    +'<div class="pol-body"><p>Resumen para consulta interna. <strong>No reemplaza al documento:</strong> la copia controlada es la del SIG; esta es una copia informativa.</p>'
+    +(notas.length?'<p>Al final hay <strong>'+notas.length+' '+(notas.length===1?'sección':'secciones')+' con puntos pendientes de revisar</strong> con el SIG.</p>':'')+'</div></div>';
+  if(!P.rows.length) return cab+'<div class="card" style="margin-top:14px"><div class="empty">Todavía no se cargó el contenido de la política.'+(admin?' Se puede cargar con el archivo de carga inicial, o armarlo acá con «Agregar sección».':'')+'</div></div>';
+  return cab+pol.map(card).join('')+notas.map(card).join('');
+}
+function openEvalProvPoliticaForm(id){
+  if(!ROLE.admin){ toast('Solo un administrador puede editar la política.'); return; }
+  const cur=id!=null?((EVALPROV_POL&&EVALPROV_POL.rows)||[]).find(x=>String(x.id)===String(id)):null;
+  if(id!=null && !cur) return;
+  const ordenSug=cur?cur.orden:(((EVALPROV_POL&&EVALPROV_POL.rows)||[]).reduce((m,r)=>Math.max(m,r.orden||0),0)+10);
+  const body='<div class="field"><label>Título</label><input id="epp_titulo" type="text" value="'+esc(cur?cur.titulo:'')+'"></div>'
+    +'<div class="frow c2"><div class="field"><label>Tipo</label><select id="epp_tipo"><option value="politica"'+(!cur||cur.tipo!=='nota'?' selected':'')+'>Política</option><option value="nota"'+(cur&&cur.tipo==='nota'?' selected':'')+'>Pendiente de revisión (se muestra resaltado, al final)</option></select></div>'
+    +'<div class="field"><label>Orden</label><input id="epp_orden" type="number" value="'+esc(ordenSug)+'"></div></div>'
+    +'<div class="field"><label>Texto</label><textarea id="epp_cuerpo" rows="14" style="font-family:inherit">'+esc(cur?cur.cuerpo:'')+'</textarea></div>'
+    +'<div style="font-size:11.5px;color:var(--muted)">Formato: párrafos separados por una línea en blanco · «- » para viñetas · **negrita** · tablas con | (la primera fila es el encabezado; la segunda puede ser |---|---|).</div>'
+    +'<div id="eppMsg" style="font-size:12px;color:var(--muted);margin-top:6px;min-height:16px"></div>';
+  const btnDel=id!=null?'<button class="btn danger" style="margin-right:auto" onclick="askDelEvalProvPolitica('+id+')">Eliminar</button>':'';
+  openModal(id!=null?'Editar sección':'Agregar sección', body, btnDel+'<button class="btn ghost" onclick="closeModal()">Cerrar</button><button class="btn" onclick="guardarEvalProvPolitica('+(id!=null?id:'null')+')">Guardar</button>', 'wide');
+}
+window.openEvalProvPoliticaForm=openEvalProvPoliticaForm;
+async function guardarEvalProvPolitica(id){
+  if(!ROLE.admin){ toast('Solo un administrador puede editar la política.'); return; }
+  const msg=document.getElementById('eppMsg');
+  const titulo=document.getElementById('epp_titulo').value.trim();
+  if(!titulo){ toast('Poné un título.'); return; }
+  const row={ titulo, tipo:document.getElementById('epp_tipo').value, orden:parseInt(document.getElementById('epp_orden').value,10)||0,
+    cuerpo:document.getElementById('epp_cuerpo').value, actualizado_por:MI_NOMBRE||(AUTH_USER&&AUTH_USER.email)||'', actualizado_en:new Date().toISOString() };
+  try{
+    if(id==null) await sbFetch('/compras_evalprov_politica',{method:'POST',body:JSON.stringify(row)});
+    else await sbFetch('/compras_evalprov_politica?id=eq.'+id,{method:'PATCH',body:JSON.stringify(row)});
+    closeModal(); toast('Guardado'); await evalProvPoliticaLoad(); renderEvalProv();
+  }catch(e){ if(msg){ msg.style.color='#b3261e'; msg.textContent='Error al guardar: '+(e.message||e); } }
+}
+window.guardarEvalProvPolitica=guardarEvalProvPolitica;
+function askDelEvalProvPolitica(id){
+  if(!ROLE.admin){ toast('Solo un administrador puede eliminar.'); return; }
+  const r=((EVALPROV_POL&&EVALPROV_POL.rows)||[]).find(x=>String(x.id)===String(id)); if(!r) return;
+  openModal('Eliminar sección', '<p style="margin:0;font-size:14px;color:#5f5c52;line-height:1.5">Se borra la sección «'+esc(r.titulo)+'» — no se puede deshacer. ¿Confirmás?</p>',
+    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn danger" onclick="confirmDelEvalProvPolitica('+id+')">Eliminar</button>');
+}
+window.askDelEvalProvPolitica=askDelEvalProvPolitica;
+async function confirmDelEvalProvPolitica(id){
+  if(!ROLE.admin) return;
+  try{ await sbFetch('/compras_evalprov_politica?id=eq.'+id,{method:'DELETE',prefer:'return=minimal'}); closeModal(); toast('Eliminada'); await evalProvPoliticaLoad(); renderEvalProv(); }
+  catch(e){ toast('No se pudo eliminar: '+(e.message||e)); }
+}
+window.confirmDelEvalProvPolitica=confirmDelEvalProvPolitica;
 
 
 function authScreen(msg, btn){
