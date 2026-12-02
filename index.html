@@ -17252,6 +17252,11 @@ async function renderEvalProv(){
     if(current!=='evalprov' || EVALPROV.tab!=='politica') return;
   }
   // Clasificar proveedores: igual, las tablas de criticidad se cargan recién al abrir la solapa.
+  if(EVALPROV.tab==='clasif' && !EPUSO){
+    C().innerHTML='<div class="empty">Cargando proveedores de los proyectos…</div>';
+    await evalProvUsoLoad();
+    if(current!=='evalprov' || EVALPROV.tab!=='clasif') return;
+  }
   if((EVALPROV.tab==='clasif'||EVALPROV.tab==='criticidad'||EVALPROV.tab==='evaluarproy') && !EPCR){
     const tab0=EVALPROV.tab;
     C().innerHTML='<div class="empty">Cargando…</div>';
@@ -18014,6 +18019,26 @@ async function evalProvCritLoad(){
   }
   evalProvCritIndex();
 }
+// Proveedores usados en los proyectos registrados (Gestión de Proyectos): proyectos, monto en USD (como «Evaluar proyecto»)
+// y qué se les compró. Se carga una vez al abrir «Clasificar proveedores».
+let EPUSO=null;   // {por:{cod:{proys:Map, usd, nOc, nOg, tags, arts}}, nProyectos, error}
+async function evalProvUsoLoad(){
+  try{
+    const gpp=EVALPROV.gpProyectos||[];
+    const ocs=(await sbFetchAll('/compras_gp_oc?select=proyecto_id,proveedor_cod,oc_numero,fecha,total_ars,estado_oc,cantidad_pedida,cantidad_pend_facturar,cantidad_facturada,costeo_tag,descripcion'))||[];
+    const porProy={}; ocs.forEach(o=>{ (porProy[o.proyecto_id]=porProy[o.proyecto_id]||[]).push(o); });
+    const por={};
+    gpp.forEach(p=>{
+      Object.values(evalProvEpCalc(p, porProy[p.id]||[]).por).forEach(g=>{
+        if(g.cod==='(sin proveedor)') return;
+        const x=por[g.cod]||(por[g.cod]={proys:new Map(), usd:0, nOc:0, nOg:0, tags:{}, arts:{}});
+        x.proys.set(String(p.id), p.nombre||p.codigo||String(p.id)); x.usd+=g.usd; x.nOc+=g.ocs.size; x.nOg+=g.ogs.size;
+        ['tags','arts'].forEach(w=>{ for(const k in g[w]){ const y=x[w][k]||(x[w][k]={n:0,usd:0}); y.n+=g[w][k].n; y.usd+=g[w][k].usd; } });
+      });
+    });
+    EPUSO={ por, nProyectos:gpp.length, error:null };
+  }catch(e){ EPUSO={ por:{}, nProyectos:0, error:(e&&e.message)||String(e) }; }
+}
 function evalProvCritIndex(){
   const E=EPCR; E.byId={}; E.eqPorRubroEval={}; E.eqPorCrit={}; E.prPorProv={};
   E.rubros.forEach(r=>{ r._crit = r.critico_manual!=null ? !!r.critico_manual : (+r.nivel>=EVALPROV_CRIT_UMBRAL); E.byId[r.id]=r; });
@@ -18056,7 +18081,9 @@ function evalProvPvFilas(){
     const ult=evs.reduce((m,e)=>(e.fecha&&e.fecha>m)?e.fecha:m,'');
     const sug=asg.length?[]:evalProvSugerencias(evs);
     const sugTxt=sug.map(s=>{ const r=s.critId!=null?EPCR.byId[s.critId]:null; return _epPvRubroNom(s.critId,s.texto)+(r?(r._crit?' (crítico)':''):' (sin análisis)'); }).join(' · ');
+    const u=EPUSO&&EPUSO.por[p.codigo];
     filas.push({ cod:p.codigo, nom:p.razon||p.comercial||p.codigo, origen:_epPvOrigenLbl(p.origen), crit, nivel, nEv:evs.length, ult, sug, sugTxt,
+      nProy:u?u.proys.size:0, usdUso:u?u.usd:0,
       rubros:asg.map((a,i)=>rub[i]?rub[i].rubro:(a.rubro_texto||'(rubro eliminado)')).join(' · ') });
   });
   return filas;
@@ -18087,36 +18114,42 @@ function evalProvClasifHtml(){
   const puede=canClasifProv(), todas=evalProvPvFilas();
   xlfRegister('eppv',{ rows:()=>todas, onChange:renderEvalProv, dateVal:r=>r.ult||'', val:(r,col)=>{ const v=r[col]; return v==null||v===''?'(vacío)':String(v); } });
   if(!SP_SORT.eppv) SP_SORT.eppv={k:'nom',dir:1};
-  const cnt={ todos:todas.length, criticos:0, nocriticos:0, sin:0, sugeridos:0 };
-  todas.forEach(r=>{ if(r.crit==='Crítico') cnt.criticos++; else if(r.crit==='No crítico') cnt.nocriticos++; else if(r.crit==='Sin clasificar'){ cnt.sin++; if(r.sug.length) cnt.sugeridos++; } });
-  const vistaOk={ todos:()=>true, criticos:r=>r.crit==='Crítico', nocriticos:r=>r.crit==='No crítico', sin:r=>r.crit==='Sin clasificar', sugeridos:r=>r.crit==='Sin clasificar'&&r.sug.length>0 }[EPPV.vista]||(()=>true);
+  const cnt={ todos:todas.length, criticos:0, nocriticos:0, sin:0, sugeridos:0, enproy:0, enproysin:0 };
+  todas.forEach(r=>{ if(r.crit==='Crítico') cnt.criticos++; else if(r.crit==='No crítico') cnt.nocriticos++; else if(r.crit==='Sin clasificar'){ cnt.sin++; if(r.sug.length) cnt.sugeridos++; }
+    if(r.nProy>0){ cnt.enproy++; if(r.crit==='Sin clasificar') cnt.enproysin++; } });
+  // La primera vez, si hay proveedores usados en proyectos sin clasificar, se arranca por ahí y por los de más monto (se trabaja de a poco).
+  if(!EPPV._init){ EPPV._init=true; if(cnt.enproysin>0){ EPPV.vista='enproysin'; SP_SORT.eppv={k:'usdUso',dir:-1}; } }
+  const vistaOk={ todos:()=>true, criticos:r=>r.crit==='Crítico', nocriticos:r=>r.crit==='No crítico', sin:r=>r.crit==='Sin clasificar', sugeridos:r=>r.crit==='Sin clasificar'&&r.sug.length>0,
+    enproy:r=>r.nProy>0, enproysin:r=>r.nProy>0&&r.crit==='Sin clasificar' }[EPPV.vista]||(()=>true);
   const q=_syncFold(EPPV.q||'').split(/\s+/).filter(Boolean);
   const shown=_spOrdenar('eppv', todas.filter(r=>vistaOk(r)&&xlfPass('eppv',r)&&(!q.length||q.every(w=>_syncFold(r.cod+' '+r.nom+' '+r.rubros+' '+r.sugTxt).includes(w)))),
-    { cod:r=>r.cod, nom:r=>r.nom, origen:r=>r.origen, rubros:r=>r.rubros||r.sugTxt, crit:r=>r.crit, nivel:r=>r.nivel, nEv:r=>r.nEv, ult:r=>r.ult });
+    { cod:r=>r.cod, nom:r=>r.nom, origen:r=>r.origen, rubros:r=>r.rubros||r.sugTxt, crit:r=>r.crit, nivel:r=>r.nivel, nEv:r=>r.nEv, ult:r=>r.ult, nProy:r=>r.nProy, usdUso:r=>r.usdUso });
   EPPV._shown=shown;
   const LIM=500, visibles=shown.slice(0,LIM);
-  const chip=(k,l)=>'<button class="btn sm'+(EPPV.vista===k?'':' ghost')+'" onclick="EPPV.vista=\''+k+'\';renderEvalProv()">'+l+' ('+cnt[k]+')</button>';
+  const chip=(k,l)=>'<button class="btn sm'+(EPPV.vista===k?'':' ghost')+'" onclick="EPPV.vista=\''+k+'\';'+(k==='enproy'||k==='enproysin'?'SP_SORT.eppv={k:\'usdUso\',dir:-1};':'')+'renderEvalProv()">'+l+' ('+cnt[k]+')</button>';
   const tr=visibles.map(r=>{
     const rub = r.rubros ? esc(r.rubros) : (r.sugTxt?'<span style="color:var(--muted)" title="Sugerido por las evaluaciones que ya tiene. Se asigna con «Clasificar».">Sugerido: '+esc(r.sugTxt)+'</span>':'<span style="color:var(--muted)">—</span>');
     return '<tr><td>'+(puede?'<button class="btn ghost sm" style="white-space:nowrap" onclick="openEpPvModal(\''+esc(String(r.cod).replace(/\\/g,'\\\\').replace(/'/g,"\\'"))+'\')">Clasificar</button>':'')+'</td>'
       +'<td>'+esc(r.cod)+'</td><td class="tx-largo" style="max-width:230px" title="'+esc(r.nom)+'">'+esc(r.nom)+'</td><td>'+esc(r.origen)+'</td><td class="tx-largo" style="max-width:250px" title="'+esc(r.rubros||r.sugTxt)+'">'+rub+'</td>'
-      +'<td>'+_epPvCritBadge(r.crit)+'</td><td style="text-align:right">'+(r.nivel!=null?r.nivel:'—')+'</td><td style="text-align:right">'+r.nEv+'</td><td>'+(r.ult?solpDMY(r.ult):'—')+'</td></tr>';
-  }).join('') || '<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--muted)">Ningún proveedor con estos filtros.</td></tr>';
-  return '<div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5">Criticidad por rubro (PC-03 §5.1 / análisis RC-03): un rubro es <strong>crítico con nivel '+EVALPROV_CRIT_UMBRAL+' o más</strong> (o por decisión del Gerente de Compras). Un proveedor es crítico si provee algún rubro crítico. Lo «sugerido» sale de las evaluaciones que el proveedor ya tiene.</div>'
+      +'<td>'+_epPvCritBadge(r.crit)+'</td><td style="text-align:right">'+(r.nivel!=null?r.nivel:'—')+'</td><td style="text-align:right">'+r.nEv+'</td><td>'+(r.ult?solpDMY(r.ult):'—')+'</td>'
+      +'<td style="text-align:right">'+(r.nProy?r.nProy:'—')+'</td><td style="text-align:right">'+(r.nProy?fmtNum(r.usdUso,0):'—')+'</td></tr>';
+  }).join('') || '<tr><td colspan="11" style="text-align:center;padding:20px;color:var(--muted)">Ningún proveedor con estos filtros.</td></tr>';
+  return '<div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5">Criticidad por rubro (PC-03 §5.1 / análisis RC-03): un rubro es <strong>crítico con nivel '+EVALPROV_CRIT_UMBRAL+' o más</strong> (o por decisión del Gerente de Compras). Un proveedor es crítico si provee algún rubro crítico. Lo «sugerido» sale de las evaluaciones que el proveedor ya tiene. «Proy.» y «US$ en proy.» marcan los usados en los proyectos registrados en Gestión de Proyectos (cantidad de proyectos y monto de OC + OG): conviene clasificar primero los de más monto.</div>'
+    +(EPUSO&&EPUSO.error?'<div style="margin-bottom:10px;padding:8px 12px;border-radius:8px;background:#fff6e5;border:1px solid #f0d9a8;font-size:12.5px">No se pudieron leer las OC de los proyectos: '+esc(EPUSO.error)+'. Las columnas «Proy.» y «US$ en proy.» no son confiables.</div>':'')
     +'<div class="card"><div class="card-h" style="flex-wrap:wrap;gap:10px"><h3 style="margin:0">Proveedores</h3><span class="meta">'+(shown.length!==todas.length?shown.length+' de ':'')+todas.length+' proveedores</span>'
     +'<span style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+xlfClearAllBtn('eppv').replace('margin-left:auto','')
     +(puede&&cnt.sugeridos?'<button class="btn ghost sm" onclick="openEpPvMasivo()">Clasificar según evaluaciones…</button>':'')
     +'<button class="btn ghost sm" onclick="tblAutofit(\'#tblEvalProvClasif\')">Auto-ajustar columnas</button><button class="btn ghost sm" onclick="epPvExcel()">Exportar a Excel</button></span></div>'
-    +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:10px 16px">'+chip('todos','Todos')+chip('criticos','Críticos')+chip('nocriticos','No críticos')+chip('sin','Sin clasificar')+chip('sugeridos','Sin clasificar con sugerencia')
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:10px 16px">'+chip('todos','Todos')+chip('enproysin','En proyectos y sin clasificar')+chip('enproy','En proyectos')+chip('criticos','Críticos')+chip('nocriticos','No críticos')+chip('sin','Sin clasificar')+chip('sugeridos','Sin clasificar con sugerencia')
     +'<input value="'+esc(EPPV.q)+'" placeholder="Buscar proveedor o rubro…" onchange="EPPV.q=this.value;renderEvalProv()" style="border:1px solid var(--line-strong);border-radius:8px;padding:5px 8px;font-size:12.5px;width:220px;margin-left:8px"></div>'
     +'<div class="tbl-hscroll tbl-compact" style="max-height:66vh"><table class="grid tbl-ajustada" id="tblEvalProvClasif"><thead><tr><th></th>'
-    +_epPvTh('Código','cod','cod')+_epPvTh('Proveedor','nom','nom')+_epPvTh('Origen','origen','origen')+_epPvTh('Rubro(s)','rubros','rubros')+_epPvTh('Criticidad','crit','crit')+_epPvTh('Nivel','nivel','nivel')+_epPvTh('Eval.','nEv','nEv')+_epPvTh('Última eval.','__fecha__','ult')
+    +_epPvTh('Código','cod','cod')+_epPvTh('Proveedor','nom','nom')+_epPvTh('Origen','origen','origen')+_epPvTh('Rubro(s)','rubros','rubros')+_epPvTh('Criticidad','crit','crit')+_epPvTh('Nivel','nivel','nivel')+_epPvTh('Eval.','nEv','nEv')+_epPvTh('Última eval.','__fecha__','ult')+_epPvTh('Proy.','nProy','nProy')+_epPvTh('US$ en proy.',null,'usdUso')
     +'</tr></thead><tbody>'+tr+'</tbody></table></div>'
     +(shown.length>LIM?'<div style="font-size:12px;color:var(--muted);padding:8px 16px">Se muestran los primeros '+LIM+' de '+shown.length+': usá los filtros o la búsqueda para acotar.</div>':'')+'</div>';
 }
 function epPvExcel(){
   if(!window.XLSX){ toast('No se pudo cargar la librería de Excel.'); return; }
-  const rows=(EPPV._shown||[]).map(r=>({ 'Código':r.cod, 'Proveedor':r.nom, 'Origen':r.origen, 'Rubro(s)':r.rubros, 'Criticidad':r.crit, 'Nivel':r.nivel, 'Evaluaciones':r.nEv, 'Última evaluación':r.ult, 'Rubro sugerido':r.sugTxt }));
+  const rows=(EPPV._shown||[]).map(r=>({ 'Código':r.cod, 'Proveedor':r.nom, 'Origen':r.origen, 'Rubro(s)':r.rubros, 'Criticidad':r.crit, 'Nivel':r.nivel, 'Evaluaciones':r.nEv, 'Última evaluación':r.ult, 'Proyectos':r.nProy, 'US$ en proyectos':Math.round(r.usdUso*100)/100, 'Rubro sugerido':r.sugTxt }));
   const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Proveedores');
   XLSX.writeFile(wb, 'ClasificacionProveedores_'+new Date().toISOString().slice(0,10)+'.xlsx');
 }
@@ -18146,8 +18179,16 @@ function openEpPvModal(cod){
   const grupos={}; EPCR.rubros.filter(r=>!yaCrit.has(r.id)).forEach(r=>{ (grupos[r.tipo]=grupos[r.tipo]||[]).push(r); });
   const opts='<option value="">— elegí un rubro del análisis —</option>'+Object.keys(grupos).map(t=>'<optgroup label="'+esc(t)+'">'+grupos[t].map(r=>'<option value="'+r.id+'">'+esc(lblR(r))+'</option>').join('')+'</optgroup>').join('');
   const cq=esc(String(cod).replace(/\\/g,'\\\\').replace(/'/g,"\\'"));
+  // Qué se le compró en los proyectos registrados (costeo y artículos de sus OC/OG): pista para elegir el rubro
+  const u=EPUSO&&EPUSO.por[cod], top=(o,n)=>Object.entries(o).sort((a,b)=>b[1].usd-a[1].usd||b[1].n-a[1].n).slice(0,n);
+  const compro=u ? '<div style="font-weight:700;font-size:12.5px;margin:14px 0 5px">Qué se le compró en los proyectos registrados</div>'
+      +'<div style="font-size:12.5px;line-height:1.5;margin-bottom:6px"><strong>US$ '+fmtNum(u.usd,0)+'</strong> · '+u.nOc+' OC · '+u.nOg+' OG · '+esc([...u.proys.values()].slice(0,5).join(', ')+(u.proys.size>5?' +'+(u.proys.size-5):''))+'</div>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">'+top(u.tags,6).map(([k,v])=>'<span class="badge b-gris" title="Costeo de la OC">'+esc(k)+' · US$ '+fmtNum(v.usd,0)+' ('+v.n+')</span>').join('')+'</div>'
+      +(Object.keys(u.arts).length?'<div style="font-size:12px;color:var(--muted);line-height:1.5">Artículos principales: '+esc(top(u.arts,4).map(([k])=>k).join(' · '))+'</div>':'')
+      +'<div style="font-size:11px;color:var(--muted);margin-top:4px">Es una pista: el costeo de la OC no distingue material de servicio, y esa diferencia puede cambiar si el rubro es crítico.</div>'
+    : '';
   const body='<div style="margin-bottom:10px"><strong>'+esc(p.razon||p.comercial||cod)+'</strong> <span style="color:var(--muted)">· '+esc(cod)+' · '+esc(_epPvOrigenLbl(p.origen))+'</span></div>'
-    +'<div style="font-weight:700;font-size:12.5px;margin-bottom:5px">Rubros que provee</div>'+actuales+sugHtml
+    +'<div style="font-weight:700;font-size:12.5px;margin-bottom:5px">Rubros que provee</div>'+actuales+sugHtml+compro
     +'<div style="font-weight:700;font-size:12.5px;margin:14px 0 5px">Agregar un rubro</div>'
     +'<div style="display:flex;gap:8px"><select id="eppv_sel" style="flex:1">'+opts+'</select><button class="btn sm" onclick="epPvAddRubro(\''+cq+'\')">Agregar</button></div>'
     +'<div style="font-size:11.5px;color:var(--muted);margin:10px 0 4px">¿El rubro no está en el análisis? Se registra como «sin análisis» (queda pendiente de que el Gerente de Compras lo incorpore o lo descarte):</div>'
@@ -18420,15 +18461,23 @@ window.epCrvAsignarGuardar=epCrvAsignarGuardar;
    Puede no coincidir con el «Comprado» de GP, que deja afuera lo sin clasificar.
    ================================================================ */
 const EPEP={ id:'', cargando:false, error:null, datos:null, vista:'criticos', q:'', _shown:[] };
+// Qué se le compró a un proveedor: costeo (COSTEO_NEW) y descripción de los artículos, con monto y cantidad de renglones.
+// Es solo una pista para clasificarlo: el costeo no distingue material de servicio.
+function _epEpMarca(g, tag, usd, desc){
+  const k=String(tag||'').trim()||'(sin costeo)', x=g.tags[k]||(g.tags[k]={n:0,usd:0}); x.n++; x.usd+=usd;
+  const d=String(desc||'').replace(/\s+/g,' ').trim().slice(0,70);
+  if(d){ const y=g.arts[d]||(g.arts[d]={n:0,usd:0}); y.n++; y.usd+=usd; }
+}
 function evalProvEpCalc(p, ocs){
   const tc=+p.tc_presupuesto||0, por={}, tot={usd:0};
-  const get=cod=>{ const k=String(cod||'').trim()||'(sin proveedor)'; return por[k]||(por[k]={cod:k, ocs:new Set(), ogs:new Map(), usd:0, sinTc:0}); };
+  const get=cod=>{ const k=String(cod||'').trim()||'(sin proveedor)'; return por[k]||(por[k]={cod:k, ocs:new Set(), ogs:new Map(), usd:0, sinTc:0, tags:{}, arts:{}}); };
   let sinTc=0, nOcR=0, nOg=0;
   ocs.forEach(o=>{
     const a=gpTotEf(o); if(!(a>0)) return;                 // anuladas y saldo cerrado no cuentan (igual que GP)
     nOcR++; const g=get(o.proveedor_cod), n=nroOCTango(o.oc_numero); if(n) g.ocs.add(n);
     const t=gpTcDia(o.fecha,tc).tc;                         // oficial venta del día de la OC; sin cotización, el TC del presupuesto
     if(t>0){ g.usd+=a/t; tot.usd+=a/t; } else { g.sinTc++; sinTc++; }
+    _epEpMarca(g, o.costeo_tag, t>0?a/t:0, o.descripcion);
   });
   // gpOGArs lee el proyecto de GP.proyecto: se lo pone y se lo devuelve enseguida (sin esperas en el medio, no pisa la pantalla de GP)
   const prev=GP.proyecto; GP.proyecto=p;
@@ -18439,6 +18488,7 @@ function evalProvEpCalc(p, ocs){
       nOg++; const g=get(o.proveedor_cod); g.ogs.set(String(o.id), (o.numero!=null&&o.numero!=='')?String(o.numero):('id '+o.id));
       const own=(o.tc_pesos!=null&&o.tc_pesos!==''&&+o.tc_pesos>0)?+o.tc_pesos:null, t=own||(ogMonedaCode(o)==='USD'?tc:gpTcDia(o.fecha,tc).tc);
       if(t>0){ g.usd+=ars/t; tot.usd+=ars/t; } else { g.sinTc++; sinTc++; }
+      _epEpMarca(g, costeoNewDe(o.costeo_new)||costeoNewDe(o.costeo), t>0?ars/t:0, '');
     });
   } finally { GP.proyecto=prev; }
   return { p, por, totalUsd:tot.usd, sinTc, nOcR, nOg };
