@@ -17252,14 +17252,15 @@ async function renderEvalProv(){
     if(current!=='evalprov' || EVALPROV.tab!=='politica') return;
   }
   // Clasificar proveedores: igual, las tablas de criticidad se cargan recién al abrir la solapa.
-  if(EVALPROV.tab==='clasif' && !EPCR){
+  if((EVALPROV.tab==='clasif'||EVALPROV.tab==='criticidad') && !EPCR){
+    const tab0=EVALPROV.tab;
     C().innerHTML='<div class="empty">Cargando…</div>';
     await evalProvCritLoad();
-    if(current!=='evalprov' || EVALPROV.tab!=='clasif') return;
+    if(current!=='evalprov' || EVALPROV.tab!==tab0) return;
   }
-  const tabDefs=[['evaluaciones','Evaluaciones'],['detalle','Detalle completo'],['criticos','Proveedores críticos'],['clasif','Clasificar proveedores'],['informe','Informe anual'],['indicadores','Indicadores'],['cierre','Cierre por proyecto'],['politica','Política']];
+  const tabDefs=[['evaluaciones','Evaluaciones'],['detalle','Detalle completo'],['criticos','Proveedores críticos'],['clasif','Clasificar proveedores'],['criticidad','Criticidad por rubro'],['informe','Informe anual'],['indicadores','Indicadores'],['cierre','Cierre por proyecto'],['politica','Política']];
   const tabs='<div class="solp-tabs">'+tabDefs.map(([k,lbl])=>'<button class="'+(EVALPROV.tab===k?'on':'')+'" onclick="evalProvTab(\''+k+'\')">'+lbl+'</button>').join('')+'</div>';
-  const paginas={criticos:evalProvCriticosHtml, detalle:evalProvDetalleCrudoHtml, informe:evalProvInformeAnualHtml, indicadores:evalProvIndicadoresHtml, cierre:evalProvCierreProyHtml, politica:evalProvPoliticaHtml, clasif:evalProvClasifHtml};
+  const paginas={criticos:evalProvCriticosHtml, detalle:evalProvDetalleCrudoHtml, informe:evalProvInformeAnualHtml, indicadores:evalProvIndicadoresHtml, cierre:evalProvCierreProyHtml, politica:evalProvPoliticaHtml, clasif:evalProvClasifHtml, criticidad:evalProvCrvHtml};
   C().innerHTML = tabs + (paginas[EVALPROV.tab] ? paginas[EVALPROV.tab]() : evalProvEvalsHtml());
   if(EVALPROV.tab==='informe' && window.Chart){
     const rows=EVALPROV.rows.filter(r=>r.fecha);
@@ -18003,18 +18004,19 @@ async function evalProvCritLoad(){
   try{
     const rubros=await get('crit','/compras_evalprov_crit_rubros?select=*&order=tipo.asc,rubro.asc');
     const equiv=await get('crit','/compras_evalprov_crit_equiv?select=*');
+    const vars=await get('crit','/compras_evalprov_crit_variables?select=*&order=nro.asc');
     const pr=await get('pr','/compras_evalprov_prov_rubro?select=*&order=id.asc');
-    EPCR={ rubros, equiv, pr, error:null, falta:null };
+    EPCR={ rubros, equiv, vars, pr, error:null, falta:null };
   }catch(e){
     const m=String((e&&e.message)||e), clave=m.split('|')[0];
-    EPCR={ rubros:[], equiv:[], pr:[], error:m.replace(/^(crit|pr)\|/,''), falta:(clave==='pr'?'prov_rubro':'crit') };
+    EPCR={ rubros:[], equiv:[], vars:[], pr:[], error:m.replace(/^(crit|pr)\|/,''), falta:(clave==='pr'?'prov_rubro':'crit') };
   }
   evalProvCritIndex();
 }
 function evalProvCritIndex(){
-  const E=EPCR; E.byId={}; E.eqPorRubroEval={}; E.prPorProv={};
+  const E=EPCR; E.byId={}; E.eqPorRubroEval={}; E.eqPorCrit={}; E.prPorProv={};
   E.rubros.forEach(r=>{ r._crit = r.critico_manual!=null ? !!r.critico_manual : (+r.nivel>=EVALPROV_CRIT_UMBRAL); E.byId[r.id]=r; });
-  E.equiv.forEach(q=>{ const k=_evalProvRubroBase(q.rubro_eval); (E.eqPorRubroEval[k]=E.eqPorRubroEval[k]||[]).push(q); });
+  E.equiv.forEach(q=>{ const k=_evalProvRubroBase(q.rubro_eval); (E.eqPorRubroEval[k]=E.eqPorRubroEval[k]||[]).push(q); (E.eqPorCrit[q.crit_rubro_id]=E.eqPorCrit[q.crit_rubro_id]||[]).push(q); });
   E.pr.forEach(x=>{ (E.prPorProv[x.proveedor_cod]=E.prPorProv[x.proveedor_cod]||[]).push(x); });
 }
 // Evaluaciones por código de proveedor (la evaluación puede tener varios códigos separados por ";")
@@ -18200,6 +18202,209 @@ async function epPvMasivoAplicar(){
   }catch(e){ if(msg){ msg.style.color='#b3261e'; msg.textContent='No se pudo guardar: '+(e.message||e); } }
 }
 window.epPvMasivoAplicar=epPvMasivoAplicar;
+
+/* ================================================================
+   CRITICIDAD POR RUBRO — vista del análisis RC-03 y de las equivalencias de rubros
+   Lee las mismas tablas que "Clasificar proveedores" (EPCR). Solo un administrador escribe (la base también lo
+   exige): decidir un rubro a mano (critico_manual + motivo obligatorio) y confirmar / agregar / quitar equivalencias
+   entre el rubro del análisis y el rubro con el que se cargan las evaluaciones. Los datos viven en la base.
+   ================================================================ */
+const EPCRV={ vista:'todos', q:'', _shown:[] };
+const _epCrvPad=n=>String(n).padStart(2,'0');
+// Rubros tal como aparecen en las evaluaciones (+ el diccionario de rubros de evaluación), agrupados sin distinguir mayúsculas/acentos.
+function _epCrvRubrosEval(){
+  const m={}, add=nom=>{ if(!nom) return null; const b=_evalProvRubroBase(nom); if(!b) return null; const x=m[b]||(m[b]={base:b, nombres:{}, n:0, provs:new Set(), dic:false}); x.nombres[nom]=(x.nombres[nom]||0)+1; return x; };
+  (EVALPROV.rubros||[]).forEach(r=>{ const x=add(r.nombre); if(x) x.dic=true; });
+  (EVALPROV.rows||[]).forEach(ev=>{ const x=add(ev.rubro); if(x){ x.n++; String(ev.proveedor_cod||'').split(';').map(s=>s.trim()).filter(Boolean).forEach(c=>x.provs.add(c)); } });
+  return Object.values(m).map(x=>({ base:x.base, nombre:Object.entries(x.nombres).sort((a,b)=>b[1]-a[1])[0][0], n:x.n, nProv:x.provs.size, dic:x.dic, mapeado:!!(EPCR.eqPorRubroEval[x.base]&&EPCR.eqPorRubroEval[x.base].length) }));
+}
+function evalProvCrvFilas(){
+  const evPorCrit={}, provPorCrit={};
+  (EVALPROV.rows||[]).forEach(ev=>{ if(!ev.rubro) return; (EPCR.eqPorRubroEval[_evalProvRubroBase(ev.rubro)]||[]).forEach(q=>{ evPorCrit[q.crit_rubro_id]=(evPorCrit[q.crit_rubro_id]||0)+1; }); });
+  EPCR.pr.forEach(x=>{ if(x.crit_rubro_id!=null){ (provPorCrit[x.crit_rubro_id]=provPorCrit[x.crit_rubro_id]||new Set()).add(x.proveedor_cod); } });
+  return EPCR.rubros.map(r=>{
+    const eqs=EPCR.eqPorCrit[r.id]||[], porFormula=(+r.nivel>=EVALPROV_CRIT_UMBRAL);
+    return { id:r.id, tipo:r.tipo, rubro:r.rubro, nivel:+r.nivel,
+      formula:porFormula?'Sí':'No', rc02:r.en_rc02==null?'—':(r.en_rc02?'Sí':'No'),
+      difiere:(r.en_rc02!=null && porFormula!==!!r.en_rc02),
+      decision:r.critico_manual==null?'Según fórmula':(r.critico_manual?'Crítico (manual)':'No crítico (manual)'),
+      efectivo:r._crit?'Crítico':'No crítico',
+      eqTxt:eqs.map(q=>q.rubro_eval+(q.confirmado?'':' (propuesta)')).join(' · '),
+      eqEstado:!eqs.length?'Sin equivalencia':(eqs.some(q=>!q.confirmado)?'Con propuestas':'Confirmadas'),
+      nEv:evPorCrit[r.id]||0, nProv:(provPorCrit[r.id]||new Set()).size, _r:r };
+  });
+}
+function epCrvSort(ev,k){
+  if(ev && ev.target && ev.target.closest && ev.target.closest('.xlfbtn,.col-resizer')) return;
+  const cur=SP_SORT.epcrv; SP_SORT.epcrv={k, dir:(cur&&cur.k===k&&cur.dir===1)?-1:1};
+  renderEvalProv();
+}
+window.epCrvSort=epCrvSort;
+function _epCrvTh(label,col,k){ return _spTh('epcrv',label,col,k).replace('spSort(','epCrvSort('); }
+function evalProvCrvHtml(){
+  if(!EPCR) return '<div class="empty">Cargando…</div>';
+  if(EPCR.error || !EPCR.rubros.length) return evalProvClasifErrHtml();
+  const admin=!!ROLE.admin, todas=evalProvCrvFilas();
+  xlfRegister('epcrv',{ rows:()=>todas, onChange:renderEvalProv, val:(r,col)=>{ const v=r[col]; return v==null||v===''?'(vacío)':String(v); } });
+  if(!SP_SORT.epcrv) SP_SORT.epcrv={k:'nivel',dir:-1};
+  const cnt={ todos:todas.length, criticos:0, nocriticos:0, difieren:0, manual:0, porconfirmar:0 };
+  todas.forEach(r=>{ if(r.efectivo==='Crítico') cnt.criticos++; else cnt.nocriticos++; if(r.difiere) cnt.difieren++; if(r._r.critico_manual!=null) cnt.manual++; if(r.eqEstado==='Con propuestas') cnt.porconfirmar++; });
+  const vistaOk={ todos:()=>true, criticos:r=>r.efectivo==='Crítico', nocriticos:r=>r.efectivo==='No crítico', difieren:r=>r.difiere, manual:r=>r._r.critico_manual!=null, porconfirmar:r=>r.eqEstado==='Con propuestas' }[EPCRV.vista]||(()=>true);
+  const q=_syncFold(EPCRV.q||'').split(/\s+/).filter(Boolean);
+  const shown=_spOrdenar('epcrv', todas.filter(r=>vistaOk(r)&&xlfPass('epcrv',r)&&(!q.length||q.every(w=>_syncFold(r.tipo+' '+r.rubro+' '+r.eqTxt).includes(w)))),
+    { tipo:r=>r.tipo, rubro:r=>r.rubro, nivel:r=>r.nivel, formula:r=>r.formula, rc02:r=>r.rc02, decision:r=>r.decision, efectivo:r=>r.efectivo, eqTxt:r=>r.eqTxt, nEv:r=>r.nEv, nProv:r=>r.nProv });
+  EPCRV._shown=shown;
+  const chip=(k,l)=>'<button class="btn sm'+(EPCRV.vista===k?'':' ghost')+'" onclick="EPCRV.vista=\''+k+'\';renderEvalProv()">'+l+' ('+cnt[k]+')</button>';
+  const tr=shown.map(r=>{
+    const dec=r._r.critico_manual!=null
+      ? '<span class="badge b-ambar" title="'+esc((r._r.critico_motivo||'')+' — '+(r._r.actualizado_por||'')+' · '+(r._r.actualizado_en?String(r._r.actualizado_en).slice(0,10):''))+'">'+esc(r.decision)+'</span>'
+      : '<span style="color:var(--muted)">Según fórmula</span>';
+    const acc='<td style="white-space:nowrap"><button class="btn ghost sm" onclick="openEpCrvDetalle('+r.id+')">Detalle</button>'
+      +(admin?' <button class="btn ghost sm" onclick="openEpCrvDecidir('+r.id+')">Decidir</button> <button class="btn ghost sm" onclick="openEpCrvEquiv('+r.id+')">Equivalencias</button>':'')+'</td>';
+    return '<tr'+(r.difiere?' style="background:#fffaf0"':'')+'>'+acc+'<td class="tx-largo" style="max-width:120px" title="'+esc(r.tipo)+'">'+esc(r.tipo)+'</td><td class="tx-largo" style="max-width:230px" title="'+esc(r.rubro)+'">'+esc(r.rubro)+'</td><td style="text-align:right"><strong>'+r.nivel+'</strong></td>'
+      +'<td style="text-align:center">'+r.formula+'</td><td style="text-align:center">'+r.rc02+(r.difiere?' <span title="La fórmula y el listado RC-02 no coinciden en este rubro">⚠</span>':'')+'</td><td>'+dec+'</td>'
+      +'<td>'+_epPvCritBadge(r.efectivo)+'</td>'
+      +'<td class="tx-largo" style="max-width:260px" title="'+esc(r.eqTxt)+'">'+(r.eqTxt?esc(r.eqTxt):'<span style="color:var(--muted)">—</span>')+'</td>'
+      +'<td style="text-align:right">'+r.nEv+'</td><td style="text-align:right">'+r.nProv+'</td>'
+      +'</tr>';
+  }).join('') || '<tr><td colspan="11" style="text-align:center;padding:20px;color:var(--muted)">Ningún rubro con estos filtros.</td></tr>';
+  const rev=[...new Set(EPCR.rubros.map(r=>r.revision))].join(' / ');
+  // Rubros que aparecen en las evaluaciones y no tienen equivalencia en el análisis
+  const sinEq=_epCrvRubrosEval().filter(x=>!x.mapeado && x.n>0).sort((a,b)=>b.n-a.n);
+  window._EPCRV_SINEQ=sinEq;
+  const sinEqHtml=sinEq.length
+    ? '<div class="tbl-hscroll tbl-compact" style="max-height:40vh"><table class="grid tbl-ajustada" id="tblEpCrvSinEq"><thead><tr><th>Rubro en las evaluaciones</th><th>Evaluaciones</th><th>Proveedores</th><th>En el diccionario de rubros</th>'+(admin?'<th></th>':'')+'</tr></thead><tbody>'
+      +sinEq.map((x,i)=>'<tr><td class="trunc" title="'+esc(x.nombre)+'">'+esc(x.nombre)+'</td><td style="text-align:right">'+x.n+'</td><td style="text-align:right">'+x.nProv+'</td><td>'+(x.dic?'Sí':'No')+'</td>'
+        +(admin?'<td><button class="btn ghost sm" onclick="openEpCrvAsignar('+i+')">Asignar equivalencia</button></td>':'')+'</tr>').join('')+'</tbody></table></div>'
+    : '<div class="empty" style="padding:20px">Todos los rubros de las evaluaciones tienen equivalencia en el análisis.</div>';
+  return '<div style="font-size:11.5px;color:var(--muted);margin-bottom:10px;line-height:1.5">Análisis de criticidad por rubro (RC-03'+(rev?' · '+esc(rev):'')+'). Nivel = suma de 15 variables (1 bajo, 2 medio, 3 alto). <strong>Crítico con nivel '+EVALPROV_CRIT_UMBRAL+' o más</strong>, salvo decisión manual. Las <strong>equivalencias</strong> traducen el rubro con el que se carga cada evaluación al rubro del análisis. '
+    +(admin?'':'Solo un administrador puede decidir rubros y confirmar equivalencias.')+'</div>'
+    +'<div class="card"><div class="card-h" style="flex-wrap:wrap;gap:10px"><h3 style="margin:0">Rubros del análisis</h3><span class="meta">'+(shown.length!==todas.length?shown.length+' de ':'')+todas.length+' rubros</span>'
+    +'<span style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'+xlfClearAllBtn('epcrv').replace('margin-left:auto','')
+    +'<button class="btn ghost sm" onclick="tblAutofit(\'#tblEvalProvCrv\')">Auto-ajustar columnas</button><button class="btn ghost sm" onclick="epCrvExcel()">Exportar a Excel</button></span></div>'
+    +'<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:10px 16px">'+chip('todos','Todos')+chip('criticos','Críticos')+chip('nocriticos','No críticos')+chip('difieren','Difieren del RC-02')+chip('manual','Con decisión manual')+chip('porconfirmar','Con equivalencias por confirmar')
+    +'<input value="'+esc(EPCRV.q)+'" placeholder="Buscar rubro…" onchange="EPCRV.q=this.value;renderEvalProv()" style="border:1px solid var(--line-strong);border-radius:8px;padding:5px 8px;font-size:12.5px;width:200px;margin-left:8px"></div>'
+    +'<div class="tbl-hscroll tbl-compact" style="max-height:62vh"><table class="grid tbl-ajustada" id="tblEvalProvCrv"><thead><tr><th></th>'
+    +_epCrvTh('Tipo','tipo','tipo')+_epCrvTh('Rubro','rubro','rubro')+_epCrvTh('Nivel','nivel','nivel')+_epCrvTh('Fórmula (≥'+EVALPROV_CRIT_UMBRAL+')','formula','formula')+_epCrvTh('Listado RC-02','rc02','rc02')+_epCrvTh('Decisión','decision','decision')+_epCrvTh('Crítico','efectivo','efectivo')
+    +_epCrvTh('Equivalencias','eqEstado','eqTxt')+_epCrvTh('Evaluaciones','nEv','nEv')+_epCrvTh('Proveedores','nProv','nProv')
+    +'</tr></thead><tbody>'+tr+'</tbody></table></div></div>'
+    +'<div class="card" style="margin-top:14px"><div class="card-h"><h3 style="margin:0">Rubros de las evaluaciones sin equivalencia</h3><span class="meta">'+sinEq.length+' rubros</span></div>'
+    +'<div style="font-size:12px;color:var(--muted);padding:10px 16px;line-height:1.5">Según la política (§5.1), un rubro nuevo que no está en el análisis se incorpora para evaluarlo, salvo que el Gerente de Compras decida que no es relevante («otros proveedores», no crítico). Mientras tanto, los proveedores de estos rubros quedan como «Rubro sin analizar». Si es el mismo rubro con otro nombre, asignale la equivalencia.</div>'
+    +sinEqHtml+'</div>';
+}
+function epCrvExcel(){
+  if(!window.XLSX){ toast('No se pudo cargar la librería de Excel.'); return; }
+  const rows=(EPCRV._shown||[]).map(r=>({ 'Tipo':r.tipo, 'Rubro':r.rubro, 'Nivel':r.nivel, ['Fórmula (≥'+EVALPROV_CRIT_UMBRAL+')']:r.formula, 'Listado RC-02':r.rc02, 'Decisión':r.decision, 'Motivo de la decisión':r._r.critico_motivo||'', 'Crítico':r.efectivo, 'Equivalencias':r.eqTxt, 'Evaluaciones':r.nEv, 'Proveedores':r.nProv }));
+  const wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Criticidad por rubro');
+  XLSX.writeFile(wb, 'CriticidadPorRubro_'+new Date().toISOString().slice(0,10)+'.xlsx');
+}
+window.epCrvExcel=epCrvExcel;
+// Escritura común: solo admin; recarga y vuelve a dibujar; si falla, muestra el error en el modal abierto.
+async function _epCrvWrite(fn, okMsg, reabrir){
+  if(!ROLE.admin){ toast('Solo un administrador puede modificar el análisis.'); return false; }
+  const msg=document.getElementById('epcrvMsg');
+  try{ await fn(); await evalProvCritLoad(); renderEvalProv(); if(reabrir) reabrir(); else closeModal(); if(okMsg) toast(okMsg); return true; }
+  catch(e){ if(msg){ msg.style.color='#b3261e'; msg.textContent='No se pudo guardar: '+(e.message||e); } return false; }
+}
+const _epCrvQuien=()=>MI_NOMBRE||(AUTH_USER&&AUTH_USER.email)||'';
+
+/* ---- Detalle: las 15 variables de un rubro ---- */
+function openEpCrvDetalle(id){
+  const r=EPCR&&EPCR.byId[id]; if(!r) return;
+  const lbl={1:'Bajo',2:'Medio',3:'Alto'}, cls={1:'b-verde',2:'b-ambar',3:'b-rojo'};
+  const filas=(EPCR.vars&&EPCR.vars.length?EPCR.vars:Array.from({length:15},(_,i)=>({nro:i+1,nombre:'Variable '+(i+1)}))).map(v=>{ const x=r['v'+_epCrvPad(v.nro)];
+    return '<tr><td style="text-align:right;color:var(--muted)">'+v.nro+'</td><td>'+esc(v.nombre)+'</td><td style="text-align:center"><span class="badge '+(cls[x]||'b-gris')+'">'+x+' · '+(lbl[x]||'')+'</span></td></tr>'; }).join('');
+  const body='<div style="margin-bottom:8px"><strong>'+esc(r.rubro)+'</strong> <span style="color:var(--muted)">· '+esc(r.tipo)+' · '+esc(r.revision)+'</span></div>'
+    +'<div style="margin-bottom:8px;font-size:14px">Nivel <strong>'+esc(r.nivel)+'</strong> → '+(+r.nivel>=EVALPROV_CRIT_UMBRAL?'<strong>crítico</strong>':'no crítico')+' según la fórmula (umbral '+EVALPROV_CRIT_UMBRAL+')'
+    +(r.critico_manual!=null?'. <strong>Decisión manual: '+(r.critico_manual?'crítico':'no crítico')+'</strong> — '+esc(r.critico_motivo||'')+' ('+_spCuando({autor:r.actualizado_por,fecha:r.actualizado_en})+')':'')+'.</div>'
+    +'<div class="tbl-hscroll" style="max-height:52vh"><table class="grid"><thead><tr><th>N°</th><th>Variable</th><th>Puntaje</th></tr></thead><tbody>'+filas+'</tbody></table></div>';
+  openModal('Detalle del análisis', body, '<button class="btn" onclick="closeModal()">Cerrar</button>', 'wide');
+}
+window.openEpCrvDetalle=openEpCrvDetalle;
+
+/* ---- Decidir un rubro a mano (administrador) ---- */
+function openEpCrvDecidir(id){
+  if(!ROLE.admin){ toast('Solo un administrador puede decidir rubros.'); return; }
+  const r=EPCR&&EPCR.byId[id]; if(!r) return;
+  const v=r.critico_manual==null?'':String(r.critico_manual), porF=+r.nivel>=EVALPROV_CRIT_UMBRAL;
+  const body='<div style="margin-bottom:10px"><strong>'+esc(r.rubro)+'</strong> <span style="color:var(--muted)">· '+esc(r.tipo)+'</span></div>'
+    +'<div style="font-size:13px;margin-bottom:10px;line-height:1.5">Nivel <strong>'+esc(r.nivel)+'</strong>: por fórmula es <strong>'+(porF?'crítico':'no crítico')+'</strong>. Listado RC-02: <strong>'+(r.en_rc02==null?'sin dato':(r.en_rc02?'figura como crítico':'no figura'))+'</strong>.</div>'
+    +'<div class="field"><label>Decisión</label><select id="epcrv_dec"><option value=""'+(v===''?' selected':'')+'>Según la fórmula (nivel '+EVALPROV_CRIT_UMBRAL+' o más)</option><option value="true"'+(v==='true'?' selected':'')+'>Crítico (decisión manual)</option><option value="false"'+(v==='false'?' selected':'')+'>No crítico (decisión manual)</option></select></div>'
+    +'<div class="field"><label>Motivo (obligatorio si se decide a mano)</label><textarea id="epcrv_mot" rows="3">'+esc(r.critico_motivo||'')+'</textarea></div>'
+    +'<div style="font-size:11.5px;color:var(--muted)">Queda registrado quién lo decidió y cuándo. Cambia la criticidad de los proveedores de este rubro en «Clasificar proveedores».</div>'
+    +'<div id="epcrvMsg" style="font-size:12px;color:var(--muted);margin-top:8px;min-height:16px"></div>';
+  openModal('Decidir criticidad del rubro', body, '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" onclick="epCrvDecidirGuardar('+id+')">Guardar</button>');
+}
+window.openEpCrvDecidir=openEpCrvDecidir;
+async function epCrvDecidirGuardar(id){
+  const dec=document.getElementById('epcrv_dec').value, mot=document.getElementById('epcrv_mot').value.trim();
+  if(dec!=='' && !mot){ toast('Poné el motivo de la decisión.'); return; }
+  const body={ critico_manual:dec===''?null:(dec==='true'), critico_motivo:dec===''?null:mot, actualizado_por:_epCrvQuien(), actualizado_en:new Date().toISOString() };
+  await _epCrvWrite(()=>sbFetch('/compras_evalprov_crit_rubros?id=eq.'+id,{method:'PATCH',body:JSON.stringify(body),prefer:'return=minimal'}), 'Guardado');
+}
+window.epCrvDecidirGuardar=epCrvDecidirGuardar;
+
+/* ---- Equivalencias de un rubro (administrador) ---- */
+function openEpCrvEquiv(id){
+  if(!ROLE.admin){ toast('Solo un administrador puede modificar equivalencias.'); return; }
+  const r=EPCR&&EPCR.byId[id]; if(!r) return;
+  const eqs=EPCR.eqPorCrit[id]||[], yaBase=new Set(eqs.map(q=>_evalProvRubroBase(q.rubro_eval)));
+  const cand=_epCrvRubrosEval().filter(x=>!yaBase.has(x.base)).sort((a,b)=>a.nombre.localeCompare(b.nombre,'es'));
+  window._EPCRV_CAND=cand;
+  const lista=eqs.length ? eqs.map(q=>'<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--line);border-radius:8px;margin-bottom:5px"><span style="flex:1">'+esc(q.rubro_eval)
+      +(q.nota?'<div style="font-size:11px;color:var(--muted);line-height:1.4;margin-top:2px">'+esc(q.nota)+'</div>':'')+'</span>'
+      +(q.confirmado?'<span class="badge b-verde">Confirmada</span>':'<span class="badge b-gris">Propuesta</span><button class="btn ghost sm" onclick="epCrvEqConfirmar('+q.id+','+id+')">Confirmar</button>')
+      +'<button class="iconbtn del" title="Quitar" onclick="epCrvEqQuitar('+q.id+','+id+')">'+ICO.del+'</button></div>').join('')
+    : '<div style="color:var(--muted);font-size:13px;margin-bottom:6px">Todavía no tiene equivalencias.</div>';
+  const opts='<option value="">— elegí un rubro de las evaluaciones —</option>'+cand.map((x,i)=>'<option value="'+i+'">'+esc(x.nombre)+' ('+x.n+' '+(x.n===1?'evaluación':'evaluaciones')+')</option>').join('');
+  const body='<div style="margin-bottom:10px"><strong>'+esc(r.rubro)+'</strong> <span style="color:var(--muted)">· '+esc(r.tipo)+' · nivel '+esc(r.nivel)+'</span></div>'
+    +'<div style="font-weight:700;font-size:12.5px;margin-bottom:5px">Rubros de evaluación que se traducen a este rubro</div>'+lista
+    +'<div style="font-weight:700;font-size:12.5px;margin:14px 0 5px">Agregar una equivalencia</div>'
+    +'<div style="display:flex;gap:8px"><select id="epcrv_cand" style="flex:1">'+opts+'</select><button class="btn sm" onclick="epCrvEqAgregar('+id+')">Agregar</button></div>'
+    +'<div style="font-size:11.5px;color:var(--muted);margin:10px 0 4px">¿El rubro no aparece? Escribilo como figura en las evaluaciones:</div>'
+    +'<div style="display:flex;gap:8px"><input id="epcrv_txt" type="text" placeholder="Nombre del rubro" style="flex:1"><button class="btn ghost sm" onclick="epCrvEqAgregarTexto('+id+')">Agregar</button></div>'
+    +'<div style="font-size:11.5px;color:var(--muted);margin-top:10px">Lo que se agrega acá queda como <strong>confirmada</strong>. Las confirmadas son las que usa «Clasificar según evaluaciones» por defecto.</div>'
+    +'<div id="epcrvMsg" style="font-size:12px;color:var(--muted);margin-top:8px;min-height:16px"></div>';
+  openModal('Equivalencias de rubro', body, '<button class="btn" onclick="closeModal()">Listo</button>');
+}
+window.openEpCrvEquiv=openEpCrvEquiv;
+const _epCrvEqInsert=(critId,nombre)=>sbFetch('/compras_evalprov_crit_equiv',{method:'POST',body:JSON.stringify({ crit_rubro_id:critId, rubro_eval:nombre, confirmado:true, nota:'Confirmada desde la vista de criticidad.', actualizado_por:_epCrvQuien() }),prefer:'return=minimal'});
+async function epCrvEqConfirmar(eqId,critId){
+  await _epCrvWrite(()=>sbFetch('/compras_evalprov_crit_equiv?id=eq.'+eqId,{method:'PATCH',body:JSON.stringify({ confirmado:true, actualizado_por:_epCrvQuien(), actualizado_en:new Date().toISOString() }),prefer:'return=minimal'}), 'Equivalencia confirmada', ()=>openEpCrvEquiv(critId));
+}
+async function epCrvEqQuitar(eqId,critId){
+  await _epCrvWrite(()=>sbFetch('/compras_evalprov_crit_equiv?id=eq.'+eqId,{method:'DELETE',prefer:'return=minimal'}), 'Equivalencia quitada', ()=>openEpCrvEquiv(critId));
+}
+async function epCrvEqAgregar(critId){
+  const i=document.getElementById('epcrv_cand').value; if(i===''){ toast('Elegí un rubro.'); return; }
+  const x=(window._EPCRV_CAND||[])[+i]; if(!x) return;
+  await _epCrvWrite(()=>_epCrvEqInsert(critId,x.nombre), 'Equivalencia agregada', ()=>openEpCrvEquiv(critId));
+}
+async function epCrvEqAgregarTexto(critId){
+  const t=document.getElementById('epcrv_txt').value.trim(); if(!t){ toast('Escribí el nombre del rubro.'); return; }
+  await _epCrvWrite(()=>_epCrvEqInsert(critId,t), 'Equivalencia agregada', ()=>openEpCrvEquiv(critId));
+}
+window.epCrvEqConfirmar=epCrvEqConfirmar; window.epCrvEqQuitar=epCrvEqQuitar; window.epCrvEqAgregar=epCrvEqAgregar; window.epCrvEqAgregarTexto=epCrvEqAgregarTexto;
+
+/* ---- Asignar equivalencia a un rubro de evaluación que no tiene ---- */
+function openEpCrvAsignar(i){
+  if(!ROLE.admin){ toast('Solo un administrador puede asignar equivalencias.'); return; }
+  const x=(window._EPCRV_SINEQ||[])[i]; if(!x) return;
+  const grupos={}; EPCR.rubros.forEach(r=>{ (grupos[r.tipo]=grupos[r.tipo]||[]).push(r); });
+  const opts='<option value="">— elegí el rubro del análisis —</option>'+Object.keys(grupos).map(t=>'<optgroup label="'+esc(t)+'">'+grupos[t].map(r=>'<option value="'+r.id+'">'+esc(r.rubro+' — nivel '+r.nivel+' · '+(r._crit?'crítico':'no crítico'))+'</option>').join('')+'</optgroup>').join('');
+  const body='<p style="margin:0 0 10px;font-size:13.5px;line-height:1.5">El rubro <strong>'+esc(x.nombre)+'</strong> aparece en <strong>'+x.n+'</strong> evaluaciones ('+x.nProv+' proveedores) y no tiene equivalencia en el análisis. ¿A qué rubro del análisis corresponde?</p>'
+    +'<div class="field"><select id="epcrv_asig">'+opts+'</select></div>'
+    +'<div style="font-size:11.5px;color:var(--muted)">Si en realidad es un rubro nuevo que no está en el análisis, no lo asignes: queda como «Rubro sin analizar» hasta que el Gerente de Compras lo incorpore o lo descarte.</div>'
+    +'<div id="epcrvMsg" style="font-size:12px;color:var(--muted);margin-top:8px;min-height:16px"></div>';
+  openModal('Asignar equivalencia', body, '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" onclick="epCrvAsignarGuardar('+i+')">Asignar</button>');
+}
+window.openEpCrvAsignar=openEpCrvAsignar;
+async function epCrvAsignarGuardar(i){
+  const v=document.getElementById('epcrv_asig').value; if(!v){ toast('Elegí un rubro del análisis.'); return; }
+  const x=(window._EPCRV_SINEQ||[])[i]; if(!x) return;
+  await _epCrvWrite(()=>_epCrvEqInsert(+v,x.nombre), 'Equivalencia asignada');
+}
+window.epCrvAsignarGuardar=epCrvAsignarGuardar;
 
 /* ================================================================
    POLÍTICA (PC-03) — resumen de la teoría, guardado en la base
