@@ -783,6 +783,10 @@ const SCHEMAS = {
     title:'Comparativas', sub:'Comparación homogénea de 3+ ofertas por material: precio a sin IVA, una moneda, valor contado y por unidad; puntaje guía y decisión del comprador', custom:true,
     icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 3v18h18"/><rect x="6" y="11" width="3" height="7"/><rect x="11" y="7" width="3" height="11"/><rect x="16" y="13" width="3" height="5"/></svg>',
   },
+  master: {
+    title:'Master de costos', sub:'Insumos con precio y respaldo, APU, costeos y versiones de LABO y 4housing — acceso restringido', custom:true,
+    icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/><path d="M12 14v3"/></svg>',
+  },
   deposito: {
     title:'Depósito', sub:'Stock y control de artículos', table:'deposito',
     icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21V8l9-5 9 5v13"/><path d="M9 21v-6h6v6"/></svg>',
@@ -901,7 +905,7 @@ const SCHEMAS = {
     icon:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4h16v16H4z"/><path d="M9 9h.01M15 15h.01M15 9L9 15"/></svg>',
   },
 };
-const ORDER=['proyectos','compras','seguimiento','solp','comparativas','tesoreria','solicitudes','panol','mantenimiento','evalprov','diccionarios','indices','precios'];
+const ORDER=['proyectos','compras','seguimiento','solp','comparativas','master','tesoreria','solicitudes','panol','mantenimiento','evalprov','diccionarios','indices','precios'];
 // 'logistica' sale del menú (ahora la cubre la app propia de Logística del portal). Se deja el
 // SCHEMAS y los datos como estaban — no se borra nada, solo deja de estar en ORDER.
 
@@ -1084,6 +1088,7 @@ async function loadRole(){
       }
     }
   }catch(e){ /* si falla, queda sin permisos */ }
+  await mcCargarAcceso();   // Master de costos (sección sensible, permiso propio)
 }
 function canEditOG(){ return ROLE.comprador||ROLE.admin; }
 function canPanol(){ return !!(ROLE.admin||ROLE.panol); }   // Abastecimiento: quien tiene editar=panol en perfiles_sector (sector compras) y el administrador
@@ -1110,7 +1115,7 @@ window.setDemoRole=setDemoRole;
 
 function buildNav(){
   const nav=document.getElementById('nav');
-  const views=ORDER;   // Tesorería es visible para todos (ver estado de pago); las acciones siguen restringidas por canPago().
+  const views=ORDER.filter(v=>v!=='master'||MC_ACC.ver);   // Master de costos: solo con permiso «master_costos» (o Dirección). Tesorería es visible para todos (ver estado de pago); las acciones siguen restringidas por canPago().
   nav.innerHTML='<div class="nav-group-lbl">Operaciones</div>'+views.map(v=>{
     const s=SCHEMAS[v];
     return '<button class="navbtn'+(v===current?' active':'')+'" data-view="'+v+'">'+s.icon+'<span>'+esc(s.title)+'</span></button>';
@@ -1138,7 +1143,7 @@ function setHeader(view){
     document.getElementById('topActions').innerHTML=(canEditOG()?'<button class="btn" onclick="openSolpForm()">'+ICO.plus+'Nueva SOLP</button>':'');
   }else if(view==='evalprov'){
     document.getElementById('topActions').innerHTML=(canEvalProv()?'<button class="btn" onclick="openEvalProvForm()">'+ICO.plus+'Nueva evaluación</button>':'');
-  }else if(view==='indices'||view==='precios'||view==='panol'||view==='tesoreria'||view==='solicitudes'||view==='proyectos'||view==='deposito'){
+  }else if(view==='master'||view==='indices'||view==='precios'||view==='panol'||view==='tesoreria'||view==='solicitudes'||view==='proyectos'||view==='deposito'){
     document.getElementById('topActions').innerHTML='';   // 'proyectos' arma sus acciones dentro de renderProyectos (dependen del proyecto elegido)
   }else{
     document.getElementById('topActions').innerHTML=
@@ -1181,6 +1186,7 @@ async function render(view){
   if(view==='seguimiento'){ return renderSeguimiento(); }
   if(view==='solp'){ return renderSolp(); }
   if(view==='comparativas'){ return renderComparativas(); }
+  if(view==='master'){ return renderMaster(); }
   if(view==='evalprov'){ return renderEvalProv(); }
   if(view==='tesoreria'){ return renderTesoreria(); }
   if(view==='solicitudes'){ return renderSolicitudesPago(); }
@@ -19232,6 +19238,625 @@ async function initAuth(){
   setTimeout(()=>{ const b=document.getElementById('authBtn'); if(b) b.onclick=doLogin; },50);
   return false;
 }
+
+/* ================================================================
+   MASTER DE COSTOS + APU  (tablas compras_mc_*, SQL 170 / 170b / 170c / 171)
+   Sección SENSIBLE: solo la ve quien tiene «master_costos» en el panel de permisos
+   del portal (ver = tildado en cualquier sector · editar = tildado en Compras ·
+   aprobar = ver tildado en LABO o Comercial 4H) o Dirección. La base lo exige igual
+   (RLS con compras_mc_puede_ver/editar/aprobar): acá solo se oculta e inhabilita.
+   Roles: Compras mantiene los costos al día; Diseño ve y comenta; Comercial aprueba,
+   observa (pide cambio de diseño / más proveedores) o rechaza.
+   ================================================================ */
+let MC_ACC={ver:false, editar:false, aprobar:false, diseno:false};
+async function mcCargarAcceso(){
+  MC_ACC={ver:false, editar:false, aprobar:false, diseno:false};
+  if(DEMO_MODE) return;
+  try{ const r=await sbFetch('/rpc/compras_mc_mi_acceso',{method:'POST', body:'{}'}); if(r) MC_ACC=Object.assign(MC_ACC, r); }
+  catch(e){ /* sin acceso: la sección no aparece */ }
+}
+const MC={tab:'costeos', loaded:false, costeos:[], versiones:[], refs:[], apus:[], cfg:{}, bna:null,
+          costeoId:null, variante:null, calc:null, tot:null, verCero:false, soloPedir:false, q:{}};
+const MC_FUENTE={tango_oc:'OC Tango', comparativa:'Comparativa', lista_proveedor:'Lista de proveedor', presupuesto:'Presupuesto', internet:'Internet', manual:'Manual', migracion:'Migración'};
+const MC_TIPO={material:'Material', mano_obra:'Mano de obra', servicio:'Servicio', equipo:'Equipo', subcontrato:'Subcontrato'};
+const MC_INDICE={cac_materiales:'CAC materiales', cac_mano_obra:'CAC mano de obra', cac_general:'CAC general', usd:'Dólar (sin ajuste)', ninguno:'Sin ajuste'};
+const MC_PEDIDO={cambio_diseno:'Pedir cambio de diseño', buscar_proveedores:'Buscar más / mejores proveedores', revisar_precio:'Revisar un precio', otro:'Otro'};
+const MC_SECC={base:'Base', mod:'MOD propia', equipamiento:'Equipamiento', config:'Configuración', opcional:'Opcional', logistica:'Logística', montaje:'Montaje'};
+const MC_DECISION={aprobada:'Aprobó', observada:'Observó', rechazada:'Rechazó', comentario:'Comentó'};
+const MC_SECTOR={comercial:'Comercial', compras:'Compras', diseno:'Diseño'};
+const MC_EST={en_revision:['b-ambar','En revisión'], aprobada:['b-verde','Aprobada'], rechazada:['b-rojo','Rechazada'], publicada:['b-azul','Publicada']};
+function mcSemTxt(s){ return s==='verde'?'Verde':s==='amarillo'?'Amarillo':s==='rojo'?'Rojo':'Sin precio'; }
+function mcSem(s){ const c=s==='verde'?'b-verde':s==='amarillo'?'b-ambar':'b-rojo'; return '<span class="badge '+c+'" style="font-size:9.5px">'+mcSemTxt(s)+'</span>'; }
+function mcEst(e){ const x=MC_EST[e]||['b-gris',e||'—']; return '<span class="badge '+x[0]+'" style="font-size:9.5px">'+esc(x[1])+'</span>'; }
+function mcUsd(v,d){ return (v==null||v===''||isNaN(+v))?'—':'US$ '+fmtNum(+v, d==null?2:d); }
+function mcUmbral(){ const u=+MC.cfg.umbral_aprobacion_pct; return isNaN(u)?3:u; }
+function mcPct(v){
+  if(v==null||v===''||isNaN(+v)) return '—';
+  const n=+v, col=Math.abs(n)>mcUmbral()?'#b0584f':(Math.abs(n)>=0.005?'var(--ink)':'var(--muted)');
+  return '<span style="color:'+col+';font-weight:600">'+(n>0?'+':'')+fmtNum(n,2)+'%</span>';
+}
+// Variación máxima (|%|) sobre base Y opcionales de cada variante — igual que compras_mc_variacion (SQL 172)
+function mcMaxVar(nuevo, base){
+  let max=0; if(!nuevo||!base) return null;
+  Object.keys(nuevo).forEach(v=>{ const n=nuevo[v]||{}, b=base[v]||{};
+    if(n.base!=null && +b.base) max=Math.max(max, Math.abs((+n.base/+b.base-1)*100));
+    const ks=new Set(Object.keys(n.opcionales||{}).concat(Object.keys(b.opcionales||{})));
+    ks.forEach(k=>{ const a=+((n.opcionales||{})[k]||0), c=+((b.opcionales||{})[k]||0); if(!a&&!c) return; max=Math.max(max, c?Math.abs((a/c-1)*100):100); });
+  });
+  return max;
+}
+function mcFecha(ts){ return ts?fmtDate(String(ts).slice(0,10)):'—'; }
+function mcFechaHora(ts){ const d=ts?new Date(ts):null; return d&&!isNaN(d)?d.toLocaleDateString('es-AR',{day:'2-digit',month:'2-digit',year:'numeric'})+' '+d.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit',hour12:false}):'—'; }
+function mcRpc(fn, args){ return sbFetch('/rpc/'+fn,{method:'POST', body:JSON.stringify(args||{})}); }
+function mcErr(e){ return String((e&&e.message)||e).replace(/^Supabase \d+: /,'').replace(/^\{.*"message":"([^"]+)".*\}$/,'$1'); }
+// Encabezado ordenable (+ filtro tipo Excel si col != null) que re-renderiza esta pantalla
+function mcTh(ns,label,col,k){ return _spTh(ns,label,col,k).replace('spSort(','mcSort('); }
+function mcSort(ev,ns,k){
+  if(ev&&ev.target&&ev.target.closest&&ev.target.closest('.xlfbtn,.col-resizer')) return;
+  const cur=SP_SORT[ns]; SP_SORT[ns]={k, dir:(cur&&cur.k===k&&cur.dir===1)?-1:1}; mcRender();
+}
+window.mcSort=mcSort;
+function mcBuscar(inp,tbl){ MC.q[tbl]=inp.value; spFiltrar(inp,tbl); }
+window.mcBuscar=mcBuscar;
+function mcTools(tbl,ns,ph,extra){
+  return '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px">'
+    +'<input type="search" placeholder="'+esc(ph)+'" value="'+esc(MC.q[tbl]||'')+'" oninput="mcBuscar(this,\''+tbl+'\')" style="flex:1;min-width:220px;max-width:420px;border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px;font-size:13px">'
+    +(extra||'')+xlfClearAllBtn(ns)
+    +'<button class="btn ghost sm" onclick="tblAutofit(\'#'+tbl+'\')">Auto-ajustar columnas</button></div>';
+}
+function mcReaplicarBusquedas(){
+  Object.keys(MC.q).forEach(tbl=>{ const q=_syncFold(MC.q[tbl]||''); if(!q) return;
+    document.querySelectorAll('#'+tbl+' tbody tr').forEach(tr=>{ tr.style.display=(tr.dataset.q||'').includes(q)?'':'none'; }); });
+}
+function mcVacio(cols,txt){ return '<tr><td colspan="'+cols+'" style="text-align:center;padding:16px;color:var(--muted)">'+txt+'</td></tr>'; }
+
+/* ---------- carga ---------- */
+async function mcCargar(){
+  const [costeos, versiones, refs, apus, cfg, bna]=await Promise.all([
+    sbFetchAll('/compras_mc_costeos?select=id,codigo,nombre,empresa,tipo,variantes,oe,activo,notas,parametros&order=codigo'),
+    sbFetchAll('/compras_mc_versiones?select=id,costeo_id,etiqueta,tc,estado,totales,base_version_id,variacion,max_variacion_pct,requiere_aprobacion,nota,creada_por,creada_en,resuelta_en,publicada_en,publicada_ref&order=creada_en.desc'),
+    sbFetchAll('/compras_mc_precio_ref?select=*&order=codigo'),
+    sbFetchAll('/compras_mc_apu_costo?select=*&order=codigo'),
+    sbFetch('/compras_mc_config?select=clave,valor'),
+    sbFetch('/compras_usd_diario_oficial?select=fecha,venta&venta=gt.0&order=fecha.desc&limit=1'),
+  ]);
+  MC.costeos=costeos||[]; MC.versiones=versiones||[]; MC.refs=refs||[]; MC.apus=apus||[];
+  MC.cfg={}; (cfg||[]).forEach(r=>{ MC.cfg[r.clave]=r.valor; });
+  MC.bna=(bna&&bna[0])?+bna[0].venta:null;
+  MC.loaded=true;
+}
+async function mcCargarCalc(){
+  const id=MC.costeoId; if(id==null) return;
+  const [calc, tot]=await Promise.all([ mcRpc('compras_mc_costeo_calc',{p_costeo_id:id}), mcRpc('compras_mc_costeo_totales',{p_costeo_id:id}) ]);
+  if(MC.costeoId!==id) return;
+  MC.calc=calc||[]; MC.tot=tot||{};
+}
+async function mcRecargar(){
+  try{ await mcCargar(); if(MC.costeoId!=null) await mcCargarCalc(); }
+  catch(e){ toast('No se pudo actualizar: '+mcErr(e)); }
+  mcRender();
+}
+async function renderMaster(){
+  const ta=document.getElementById('topActions'); if(ta) ta.innerHTML='';
+  if(!MC_ACC.ver){
+    C().innerHTML='<div class="card"><div class="empty"><div style="font-size:16px;font-weight:700;color:var(--ink);margin-bottom:6px">Master de costos · acceso restringido</div>'
+      +'Es una sección sensible: se habilita persona por persona desde el panel de permisos del portal (sección «Master de costos»). Pedíselo a Dirección.</div></div>';
+    return;
+  }
+  if(!MC.loaded){
+    C().innerHTML='<div class="empty">Cargando…</div>';
+    try{ await mcCargar(); }catch(e){ C().innerHTML='<div class="empty" style="color:#b4554e">No se pudo cargar el master: '+esc(mcErr(e))+'</div>'; return; }
+  }
+  mcRender();
+}
+function mcSetTab(t){ MC.tab=t; MC.costeoId=null; MC.calc=null; mcRender(); }
+window.mcSetTab=mcSetTab;
+function mcRender(){
+  if(current!=='master') return;
+  const nRev=MC.versiones.filter(v=>v.estado==='en_revision').length;
+  const nPedir=MC.refs.filter(r=>r.pedir_cotizacion).length;
+  const tab=(id,lbl)=>'<button class="mtab'+(MC.tab===id?' active':'')+'" onclick="mcSetTab(\''+id+'\')">'+lbl+'</button>';
+  const acc=['ver'].concat(MC_ACC.editar?['cargar precios y generar versiones']:[]).concat(MC_ACC.aprobar?['aprobar (Comercial)']:[]);
+  const verde=MC.cfg.vigencia_verde_dias||60, roja=MC.cfg.vigencia_roja_dias||180;
+  C().innerHTML='<div class="mtabs">'+tab('costeos','Costeos')
+      +tab('versiones','Versiones'+(nRev?' <span class="badge b-ambar" style="font-size:9.5px">'+nRev+' en revisión</span>':''))
+      +tab('insumos','Insumos y precios'+(nPedir?' <span class="badge b-rojo" style="font-size:9.5px">'+nPedir+' a cotizar</span>':''))
+      +tab('apu','APU')+'</div>'
+    +'<div style="font-size:11.5px;color:var(--muted);margin:-8px 0 14px;line-height:1.6">'
+      +'<b style="color:var(--ink)">Reglas:</b> todo en US$ sin IVA (cada precio en pesos se pasa con el TC del proveedor o el BNA de su fecha). '
+      +'Vigencia: verde ≤'+esc(verde)+' días · amarillo ≤'+esc(roja)+' (ajustado por CAC) · rojo → pedir cotización. '
+      +'Una versión que mueve más de <b>'+fmtNum(mcUmbral(),0)+'%</b> alguna variante (para arriba o para abajo) la aprueba <b>Comercial</b>; si no, queda aprobada sola. '
+      +'&nbsp;·&nbsp; <b style="color:var(--ink)">Tu acceso:</b> '+esc(acc.join(', '))+'.'
+      +' <a href="#" onclick="mcRecargar();return false" style="margin-left:6px">Actualizar</a></div>'
+    +'<div id="mcInner"></div>';
+  const inner=document.getElementById('mcInner');
+  if(MC.tab==='costeos'){ if(MC.costeoId!=null) mcRenderCosteo(inner); else mcRenderCosteos(inner); }
+  else if(MC.tab==='versiones') mcRenderVersiones(inner);
+  else if(MC.tab==='insumos') mcRenderInsumos(inner);
+  else mcRenderApu(inner);
+  mcReaplicarBusquedas();
+}
+
+/* ---------- Costeos ---------- */
+function mcVigente(costeoId){ return MC.versiones.find(v=>v.costeo_id===costeoId && (v.estado==='aprobada'||v.estado==='publicada'))||null; }
+function mcRenderCosteos(inner){
+  const ns='mck', tbl='tblMcCosteos', emp=k=>k.empresa==='labo'?'LABO':'4housing';
+  const tipo=k=>({catalogo:'Catálogo', producto:'Producto', proyecto:'Proyecto'})[k.tipo]||k.tipo;
+  xlfRegister(ns,{rows:()=>MC.costeos, onChange:mcRender, val:(k,c)=>c==='emp'?emp(k):c==='tipo'?tipo(k):''});
+  const rows=_spOrdenar(ns, MC.costeos.filter(k=>xlfPass(ns,k)), {cod:k=>k.codigo, nom:k=>k.nombre, emp:emp, tipo:tipo});
+  const body=rows.length?rows.map(k=>{
+    const ult=MC.versiones.find(v=>v.costeo_id===k.id), vig=mcVigente(k.id);
+    return '<tr style="cursor:pointer" onclick="mcAbrirCosteo('+k.id+')" data-q="'+esc(_syncFold([k.codigo,k.nombre,emp(k),tipo(k),k.oe].join(' ')))+'">'
+      +'<td><b>'+esc(k.codigo)+'</b></td><td>'+esc(k.nombre)+'</td><td style="text-align:center">'+esc(emp(k))+'</td><td style="text-align:center">'+esc(tipo(k))+'</td>'
+      +'<td style="text-align:center">'+esc((k.variantes||[]).join(' · '))+'</td>'
+      +'<td>'+(vig?esc(vig.etiqueta)+' '+mcEst(vig.estado):'—')+'</td>'
+      +'<td>'+(ult?esc(ult.etiqueta)+' '+mcEst(ult.estado):'—')+'</td></tr>';
+  }).join(''):mcVacio(7, MC.costeos.length?'Sin costeos con esos filtros.':'Todavía no hay costeos cargados.');
+  inner.innerHTML='<div class="card"><div class="card-h" style="flex-wrap:wrap;gap:10px"><h3 style="margin:0">Costeos</h3><span class="meta">'+rows.length+' de '+MC.costeos.length+'</span></div>'
+    +'<div style="font-size:12px;color:var(--muted);padding:6px 16px 0">Cada costeo es un producto, una línea de catálogo o un proyecto, armado con APU. Tocá uno para ver el costo de hoy contra la última versión aprobada.</div>'
+    +mcTools(tbl,ns,'Buscar costeo…')
+    +'<div class="tbl-hscroll tbl-compact"><table class="grid" id="'+tbl+'"><thead><tr>'
+    +mcTh(ns,'Código',null,'cod')+mcTh(ns,'Nombre',null,'nom')+mcTh(ns,'Empresa','emp','emp')+mcTh(ns,'Tipo','tipo','tipo')
+    +'<th>Variantes</th><th>Versión vigente</th><th>Última versión</th></tr></thead><tbody>'+body+'</tbody></table></div></div>';
+}
+async function mcAbrirCosteo(id){
+  MC.costeoId=id; MC.calc=null; MC.tot=null; MC.variante=null; mcRender();
+  try{ await mcCargarCalc(); }catch(e){ toast('No se pudo calcular el costeo: '+mcErr(e)); }
+  mcRender();
+}
+window.mcAbrirCosteo=mcAbrirCosteo;
+function mcCerrarCosteo(){ MC.costeoId=null; MC.calc=null; mcRender(); }
+window.mcCerrarCosteo=mcCerrarCosteo;
+function mcSetVariante(v){ MC.variante=v; mcRender(); }
+window.mcSetVariante=mcSetVariante;
+function mcToggleCero(ck){ MC.verCero=!!ck; mcRender(); }
+window.mcToggleCero=mcToggleCero;
+function mcRenderCosteo(inner){
+  const k=MC.costeos.find(x=>x.id===MC.costeoId);
+  if(!k){ MC.costeoId=null; return mcRenderCosteos(inner); }
+  const volver='<button class="btn ghost sm" onclick="mcCerrarCosteo()">← Costeos</button>';
+  if(!MC.calc){ inner.innerHTML='<div style="margin-bottom:10px">'+volver+'</div><div class="empty">Calculando el costo de hoy…</div>'; return; }
+  const par=k.parametros||{}, vars=(k.variantes&&k.variantes.length)?k.variantes:['UNICO'];
+  if(!MC.variante||vars.indexOf(MC.variante)<0) MC.variante=vars[0];
+  const vig=mcVigente(k.id), tot=MC.tot||{}, models=par.models||{};
+  // semáforo por variante (peor de las líneas con cantidad)
+  const semVar={}; const rank={verde:0, amarillo:1, rojo:2};
+  MC.calc.forEach(c=>{ if(!(+c.cantidad)) return; const s=c.semaforo||'rojo'; if(semVar[c.variante]==null||rank[s]>rank[semVar[c.variante]]) semVar[c.variante]=s; });
+  const resumen=vars.map(v=>{
+    const hoy=tot[v]&&tot[v].base, ant=vig&&vig.totales&&vig.totales[v]&&vig.totales[v].base;
+    const pct=(hoy!=null&&ant)?((+hoy/+ant-1)*100):null, m2=models[v]&&+models[v].m2;
+    return '<tr style="cursor:pointer'+(v===MC.variante?';background:#f6f8f1':'')+'" onclick="mcSetVariante(\''+esc(v)+'\')">'
+      +'<td style="text-align:center"><b>'+esc(v)+'</b></td>'
+      +'<td style="text-align:right"><b>'+mcUsd(hoy)+'</b></td>'
+      +'<td style="text-align:right">'+(m2?mcUsd(hoy/m2)+' <span style="color:var(--muted);font-size:11px">('+fmtNum(m2,0)+' m²)</span>':'—')+'</td>'
+      +'<td style="text-align:right">'+mcUsd(ant)+'</td><td style="text-align:right">'+mcPct(pct)+'</td>'
+      +'<td style="text-align:center">'+mcSem(semVar[v])+'</td></tr>';
+  }).join('');
+  const maxVar=vig?(mcMaxVar(tot, vig.totales)||0):0;   // base + opcionales (se mide todo)
+  const aviso=vig?(maxVar>mcUmbral()
+      ?'<div style="margin:10px 16px 0;padding:9px 12px;border-radius:9px;background:#f6ebea;color:#8d4a43;font-size:12.5px">Hoy el costo (base u opcionales) se movió hasta <b>'+fmtNum(maxVar,2)+'%</b> contra '+esc(vig.etiqueta)+': si generás una versión, va a quedar <b>en revisión</b> hasta que Comercial la apruebe.</div>'
+      :'<div style="margin:10px 16px 0;padding:9px 12px;border-radius:9px;background:#e6f1e3;color:#3f6f42;font-size:12.5px">Variación máxima contra '+esc(vig.etiqueta)+': <b>'+fmtNum(maxVar,2)+'%</b> (dentro del '+fmtNum(mcUmbral(),0)+'%): una versión nueva quedaría aprobada sola.</div>')
+    :'<div style="margin:10px 16px 0;padding:9px 12px;border-radius:9px;background:#fbf1e0;color:#8a6a2c;font-size:12.5px">Este costeo todavía no tiene versión aprobada: la primera la aprueba Comercial.</div>';
+  // opcionales
+  const opcs=(par.opcionales||[]);
+  const opcRows=opcs.map(o=>'<tr><td>'+esc(o.label||o.key)+'</td>'+vars.map(v=>{ const x=tot[v]&&tot[v].opcionales&&tot[v].opcionales[o.key]; return '<td style="text-align:right">'+mcUsd(x)+'</td>'; }).join('')+'</tr>').join('');
+  // líneas de la variante elegida
+  const ns='mcl', tbl='tblMcLineas';
+  const cfgLbl={}; (par.config||[]).forEach(d=>{ cfgLbl[d.key]=d.label||d.key; });
+  const opcLbl={}; opcs.forEach(o=>{ opcLbl[o.key]=o.label||o.key; });
+  const defOpc={}; (par.config||[]).forEach(d=>{ const o=(d.options||[]).find(x=>x.default)||(d.options||[])[0]; if(o) defOpc[d.key]=o.value; });
+  const grupo=c=>c.seccion==='config'?(cfgLbl[c.grupo_key]||c.grupo_key||'')+': '+(c.opcion_key||'')+(defOpc[c.grupo_key]===c.opcion_key?' (por defecto)':''):c.seccion==='opcional'?(opcLbl[c.grupo_key]||c.grupo_key||''):'';
+  const base=MC.calc.filter(c=>c.variante===MC.variante && (MC.verCero || +c.cantidad));
+  xlfRegister(ns,{rows:()=>base, onChange:mcRender, val:(c,col)=>col==='sec'?(MC_SECC[c.seccion]||c.seccion):col==='sem'?mcSemTxt(c.semaforo):col==='grp'?(grupo(c)||'(sin grupo)'):''});
+  const lin=_spOrdenar(ns, base.filter(c=>xlfPass(ns,c)), {sec:c=>MC_SECC[c.seccion]||c.seccion, grp:grupo, apu:c=>c.apu_codigo, det:c=>c.apu_nombre, cant:c=>+c.cantidad||0, mo:c=>+c.mo_unit_usd||0, mat:c=>+c.mat_unit_usd||0, sub:c=>+c.subtotal_usd||0, sem:c=>mcSemTxt(c.semaforo)});
+  let suma=0;
+  const linRows=lin.length?lin.map(c=>{ suma+=(+c.subtotal_usd||0);
+    return '<tr style="cursor:pointer" onclick="mcVerApu('+c.apu_id+')" data-q="'+esc(_syncFold([c.apu_codigo,c.apu_nombre,grupo(c),MC_SECC[c.seccion]].join(' ')))+'">'
+      +'<td>'+esc(MC_SECC[c.seccion]||c.seccion)+'</td><td>'+esc(grupo(c))+'</td><td style="white-space:nowrap">'+esc(c.apu_codigo||'')+'</td><td>'+esc(c.apu_nombre||'')+'</td>'
+      +'<td style="text-align:center">'+esc(c.unidad||'')+'</td><td style="text-align:right">'+fmtNum(c.cantidad,2)+'</td>'
+      +'<td style="text-align:right">'+mcUsd(c.mo_unit_usd)+'</td><td style="text-align:right">'+mcUsd(c.mat_unit_usd)+'</td>'
+      +'<td style="text-align:right"><b>'+mcUsd(c.subtotal_usd)+'</b></td><td style="text-align:center">'+mcSem(c.semaforo)+'</td></tr>'; }).join('')
+    :mcVacio(10,'Sin líneas con esos filtros.');
+  const varSel='<select onchange="mcSetVariante(this.value)" style="border:1px solid var(--line-strong);border-radius:8px;padding:6px 8px;font-size:13px">'+vars.map(v=>'<option'+(v===MC.variante?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select>';
+  const extra='<label style="font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center">Variante '+varSel+'</label>'
+    +'<label style="font-size:12px;color:var(--muted);display:flex;gap:5px;align-items:center"><input type="checkbox" '+(MC.verCero?'checked':'')+' onchange="mcToggleCero(this.checked)"> ver cantidad 0</label>';
+  inner.innerHTML='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">'+volver
+      +'<div style="font-size:15px;font-weight:700;color:var(--ink)">'+esc(k.codigo)+' · '+esc(k.nombre)+'</div>'
+      +'<span style="margin-left:auto;display:flex;gap:8px">'
+      +(MC_ACC.editar?'<button class="btn" onclick="mcGenerarVersionForm('+k.id+')">'+ICO.plus+'Generar versión</button>':'')+'</span></div>'
+    +'<div class="card"><div class="card-h"><h3 style="margin:0">Costo de hoy vs. versión vigente</h3><span class="meta">'+(vig?esc(vig.etiqueta)+' · TC '+fmtNum(vig.tc,0)+(vig.estado==='publicada'?' · es la que usa el cotizador':' · aprobada, sin publicar al cotizador'):'sin versión vigente')+'</span></div>'
+      +aviso
+      +'<div class="tbl-hscroll tbl-compact" style="padding-top:8px"><table class="grid" id="tblMcResumen"><thead><tr><th>Variante</th><th>Costo hoy (base)</th><th>US$/m²</th><th>Vigente</th><th>Variación</th><th>Precios</th></tr></thead><tbody>'+resumen+'</tbody></table></div>'
+      +'<div style="font-size:11.5px;color:var(--muted);padding:6px 16px 12px">Costo directo, sin prorrateo ni margen. «Base» = base + MOD + equipamiento + configuración en su opción por defecto. Tocá una variante para ver sus líneas.</div></div>'
+    +(opcs.length?'<div class="card" style="margin-top:14px"><div class="card-h"><h3 style="margin:0">Opcionales (costo hoy)</h3></div><div class="tbl-hscroll tbl-compact"><table class="grid" id="tblMcOpc"><thead><tr><th>Opcional</th>'+vars.map(v=>'<th>'+esc(v)+'</th>').join('')+'</tr></thead><tbody>'+opcRows+'</tbody></table></div></div>':'')
+    +'<div class="card" style="margin-top:14px"><div class="card-h" style="flex-wrap:wrap;gap:10px"><h3 style="margin:0">Líneas · variante '+esc(MC.variante)+'</h3><span class="meta">'+lin.length+' líneas</span></div>'
+      +mcTools(tbl,ns,'Buscar APU o detalle…',extra)
+      +'<div class="tbl-hscroll tbl-compact" style="max-height:60vh"><table class="grid" id="'+tbl+'"><thead><tr>'
+      +mcTh(ns,'Sección','sec','sec')+mcTh(ns,'Grupo / opción','grp','grp')+mcTh(ns,'APU',null,'apu')+mcTh(ns,'Detalle',null,'det')+'<th>Unidad</th>'
+      +mcTh(ns,'Cantidad',null,'cant')+mcTh(ns,'MO unit.',null,'mo')+mcTh(ns,'Material unit.',null,'mat')+mcTh(ns,'Subtotal',null,'sub')+mcTh(ns,'Semáforo','sem','sem')
+      +'</tr></thead><tbody>'+linRows+'</tbody><tfoot><tr><td colspan="8" style="text-align:right;color:var(--muted);font-size:12px">Suma de las filas filtradas (incluye todas las opciones de configuración y opcionales que estén a la vista)</td><td style="text-align:right"><b>'+mcUsd(suma)+'</b></td><td></td></tr></tfoot></table></div></div>';
+}
+function mcGenerarVersionForm(costeoId){
+  if(!MC_ACC.editar) return;
+  const k=MC.costeos.find(x=>x.id===costeoId); if(!k) return;
+  const n=MC.versiones.filter(v=>v.costeo_id===costeoId).length+1, hoy=new Date();
+  const et='VER'+String(n).padStart(2,'0')+'-'+hoy.getFullYear()+'-'+String(hoy.getMonth()+1).padStart(2,'0');
+  openModal('Generar versión · '+k.codigo,
+    '<div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">Saca una foto del costo de hoy (líneas, APU y precios usados) y la compara contra la versión vigente. Si alguna variante se mueve más de '+fmtNum(mcUmbral(),0)+'%, queda <b>en revisión</b> para Comercial; si no, queda aprobada sola.</div>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr;gap:0 14px">'
+    +'<div class="field"><label>Etiqueta</label><input id="mcVerEt" value="'+esc(et)+'"></div>'
+    +'<div class="field"><label>TC de la versión (ARS por US$)</label><input id="mcVerTc" type="number" step="0.01" value="'+esc(MC.bna||'')+'"></div></div>'
+    +'<div style="font-size:11.5px;color:var(--muted);margin:-6px 0 10px">El TC de la versión es el que se usa para pasar a pesos al cotizar. Cada precio ya está en US$ con el TC de su proveedor (o el BNA de su fecha). Sugerido: BNA vendedor de hoy.</div>'
+    +'<div class="field"><label>Nota (qué cambió)</label><textarea id="mcVerNota" placeholder="Ej.: actualización de listas de diciembre, nueva placa de muros…"></textarea></div>',
+    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="mcVerBtn" onclick="mcGenerarVersion('+costeoId+')">Generar</button>');
+}
+window.mcGenerarVersionForm=mcGenerarVersionForm;
+async function mcGenerarVersion(costeoId){
+  const et=(document.getElementById('mcVerEt').value||'').trim(), tc=+document.getElementById('mcVerTc').value, nota=(document.getElementById('mcVerNota').value||'').trim();
+  if(!et) return toast('Poné una etiqueta.');
+  if(!(tc>0)) return toast('Poné el TC de la versión.');
+  if(MC.versiones.some(v=>v.costeo_id===costeoId && v.etiqueta===et)) return toast('Ya existe una versión con esa etiqueta.');
+  const b=document.getElementById('mcVerBtn'); if(b){ b.disabled=true; b.textContent='Generando…'; }
+  try{
+    const id=await mcRpc('compras_mc_generar_version',{p_costeo_id:costeoId, p_etiqueta:et, p_tc:tc, p_nota:nota||null});
+    closeModal(); await mcRecargar();
+    const v=MC.versiones.find(x=>x.id===+id);
+    toast(v&&v.estado==='aprobada'?'Versión '+et+' generada y aprobada sola (variación dentro del umbral).':'Versión '+et+' generada: queda en revisión para Comercial.');
+    if(v) mcVerVersion(v.id);
+  }catch(e){ if(b){ b.disabled=false; b.textContent='Generar'; } toast('No se pudo generar: '+mcErr(e)); }
+}
+window.mcGenerarVersion=mcGenerarVersion;
+
+/* ---------- Versiones ---------- */
+function mcRenderVersiones(inner){
+  const ns='mcv', tbl='tblMcVers', cod=v=>(MC.costeos.find(k=>k.id===v.costeo_id)||{}).codigo||'';
+  const est=v=>(MC_EST[v.estado]||[0,v.estado])[1];
+  xlfRegister(ns,{rows:()=>MC.versiones, onChange:mcRender, dateVal:v=>String(v.creada_en||'').slice(0,10), val:(v,c)=>c==='cos'?cod(v):c==='est'?est(v):c==='por'?(v.creada_por||'(migración)'):''});
+  if(!SP_SORT[ns]) SP_SORT[ns]={k:'fecha', dir:-1};
+  const rows=_spOrdenar(ns, MC.versiones.filter(v=>xlfPass(ns,v)), {cos:cod, et:v=>v.etiqueta, fecha:v=>v.creada_en, por:v=>v.creada_por, est:est, max:v=>+v.max_variacion_pct||0});
+  const body=rows.length?rows.map(v=>{ const b=MC.versiones.find(x=>x.id===v.base_version_id);
+    return '<tr style="cursor:pointer" onclick="mcVerVersion('+v.id+')" data-q="'+esc(_syncFold([cod(v),v.etiqueta,v.creada_por,est(v),v.nota].join(' ')))+'">'
+      +'<td><b>'+esc(cod(v))+'</b></td><td>'+esc(v.etiqueta)+'</td><td style="text-align:center">'+mcFecha(v.creada_en)+'</td><td>'+esc(v.creada_por||'(migración)')+'</td>'
+      +'<td style="text-align:center">'+mcEst(v.estado)+'</td><td style="text-align:right">'+(b?mcPct(v.max_variacion_pct):'—')+'</td>'
+      +'<td>'+(b?esc(b.etiqueta):'—')+'</td><td style="text-align:right">'+fmtNum(v.tc,0)+'</td><td>'+esc(v.nota||'')+'</td></tr>'; }).join('')
+    :mcVacio(9, MC.versiones.length?'Sin versiones con esos filtros.':'Todavía no hay versiones.');
+  inner.innerHTML='<div class="card"><div class="card-h" style="flex-wrap:wrap;gap:10px"><h3 style="margin:0">Versiones</h3><span class="meta">'+rows.length+' de '+MC.versiones.length+'</span></div>'
+    +'<div style="font-size:12px;color:var(--muted);padding:6px 16px 0">Toda versión queda registrada con su foto de precios, quién la generó y cada decisión o comentario. Las resueltas no se modifican.</div>'
+    +mcTools(tbl,ns,'Buscar versión…')
+    +'<div class="tbl-hscroll tbl-compact"><table class="grid" id="'+tbl+'"><thead><tr>'
+    +mcTh(ns,'Costeo','cos','cos')+mcTh(ns,'Versión',null,'et')+mcTh(ns,'Creada','__fecha__','fecha')+mcTh(ns,'Por','por','por')+mcTh(ns,'Estado','est','est')
+    +mcTh(ns,'Variación máx.',null,'max')+'<th>Contra</th><th>TC</th><th>Nota</th></tr></thead><tbody>'+body+'</tbody></table></div></div>';
+}
+async function mcVerVersion(id){
+  const v=MC.versiones.find(x=>x.id===id); if(!v) return;
+  const k=MC.costeos.find(x=>x.id===v.costeo_id)||{}, b=MC.versiones.find(x=>x.id===v.base_version_id);
+  let hist=[];
+  try{ hist=await sbFetch('/compras_mc_aprobaciones?select=*&version_id=eq.'+id+'&order=creado_en')||[]; }catch(e){ toast('No se pudo leer el historial: '+mcErr(e)); }
+  const vars=Object.keys(v.totales||{});
+  const filas=vars.map(x=>{ const t=v.totales[x]&&v.totales[x].base, a=b&&b.totales&&b.totales[x]&&b.totales[x].base;
+    return '<tr><td style="text-align:center"><b>'+esc(x)+'</b></td><td style="text-align:right"><b>'+mcUsd(t)+'</b></td><td style="text-align:right">'+mcUsd(a)+'</td><td style="text-align:right">'+mcPct(v.variacion&&v.variacion[x])+'</td></tr>'; }).join('');
+  const histRows=hist.length?hist.map(h=>'<tr><td style="white-space:nowrap">'+mcFechaHora(h.creado_en)+'</td><td>'+esc(h.usuario_email||'')+'</td><td>'+esc(MC_SECTOR[h.sector]||h.sector)+'</td>'
+      +'<td>'+esc(MC_DECISION[h.decision]||h.decision)+'</td><td>'+esc(h.pedido?(MC_PEDIDO[h.pedido]||h.pedido):'')+'</td><td>'+esc(h.comentario||'')+'</td></tr>').join('')
+    :mcVacio(6,'Sin decisiones ni comentarios todavía.');
+  const enRev=v.estado==='en_revision', umb=mcUmbral();
+  const vo=(v.variacion&&v.variacion._opcionales)||{};
+  const opcFilas=[]; Object.keys(vo).forEach(x=>Object.keys(vo[x]).forEach(o=>{ const p=+vo[x][o]; if(Math.abs(p)>=0.005) opcFilas.push({x,o,p}); }));
+  opcFilas.sort((a,b)=>Math.abs(b.p)-Math.abs(a.p));
+  const opcHtml=opcFilas.length?'<h4 style="margin:16px 0 6px">Opcionales que se movieron</h4><div class="tbl-hscroll tbl-compact" style="max-height:30vh"><table class="grid" id="tblMcVerOpc"><thead><tr><th>Variante</th><th>Opcional</th><th>Esta versión</th><th>'+(b?esc(b.etiqueta):'Anterior')+'</th><th>Variación</th></tr></thead><tbody>'
+      +opcFilas.map(f=>'<tr'+(Math.abs(f.p)>umb?' style="background:#fbf4f3"':'')+'><td style="text-align:center">'+esc(f.x)+'</td><td>'+esc(f.o)+'</td><td style="text-align:right">'+mcUsd(v.totales[f.x]&&v.totales[f.x].opcionales&&v.totales[f.x].opcionales[f.o])+'</td><td style="text-align:right">'+mcUsd(b&&b.totales[f.x]&&b.totales[f.x].opcionales&&b.totales[f.x].opcionales[f.o])+'</td><td style="text-align:right">'+mcPct(f.p)+'</td></tr>').join('')
+      +'</tbody></table></div>':'';
+  const puedePublicar=v.estado==='aprobada' && k.codigo==='LABO-CATALOGO' && (MC_ACC.editar||MC_ACC.aprobar);
+  const acciones=(puedePublicar?'<button class="btn" onclick="mcPublicarLabo('+id+')">Publicar en el cotizador de LABO</button>':'')
+    +(enRev&&MC_ACC.aprobar?'<button class="btn ghost" style="color:#b0584f" onclick="mcResolverForm('+id+',\'rechazada\')">Rechazar</button>'
+      +'<button class="btn ghost" onclick="mcResolverForm('+id+',\'observada\')">Observar / pedir cambios</button>'
+      +'<button class="btn" onclick="mcResolverForm('+id+',\'aprobada\')">Aprobar</button>':'')
+    +'<button class="btn ghost" onclick="mcResolverForm('+id+',\'comentario\')">Comentar</button><button class="btn ghost" onclick="closeModal()">Cerrar</button>';
+  openModal('Versión '+v.etiqueta+' · '+(k.codigo||''),
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:10px">'+mcEst(v.estado)
+      +'<span style="font-size:12.5px;color:var(--muted)">Generada '+mcFechaHora(v.creada_en)+' por '+esc(v.creada_por||'migración')+' · TC '+fmtNum(v.tc,2)
+      +(v.resuelta_en?' · resuelta '+mcFechaHora(v.resuelta_en):'')+(v.publicada_ref?' · publicada en '+esc(v.publicada_ref):'')+'</span></div>'
+    +(v.nota?'<div style="font-size:13px;margin-bottom:10px"><b>Nota:</b> '+esc(v.nota)+'</div>':'')
+    +(enRev?'<div style="padding:9px 12px;border-radius:9px;background:#fbf1e0;color:#8a6a2c;font-size:12.5px;margin-bottom:10px">'+(b?'Se movió hasta <b>'+fmtNum(v.max_variacion_pct,2)+'%</b> contra '+esc(b.etiqueta)+' (umbral '+fmtNum(mcUmbral(),0)+'%).':'Es la primera versión de este costeo.')+' La aprueba Comercial'+(MC_ACC.aprobar?' (vos podés).':'.')+'</div>':'')
+    +'<div class="tbl-hscroll tbl-compact"><table class="grid" id="tblMcVerTot"><thead><tr><th>Variante</th><th>Esta versión</th><th>'+(b?esc(b.etiqueta):'Anterior')+'</th><th>Variación</th></tr></thead><tbody>'+filas+'</tbody></table></div>'
+    +opcHtml
+    +(v.estado==='aprobada'&&k.codigo==='LABO-CATALOGO'?'<div style="padding:9px 12px;border-radius:9px;background:#e7eef6;color:#3f5f86;font-size:12.5px;margin-top:12px">Aprobada pero <b>todavía no la usa el cotizador</b>. Al publicarla, el cotizador de LABO pasa a cotizar con estos costos (y la lista del vendedor externo se actualiza la próxima vez que un interno abra LABO).</div>':'')
+    +'<h4 style="margin:16px 0 6px">Decisiones y comentarios</h4>'
+    +'<div class="tbl-hscroll tbl-compact"><table class="grid" id="tblMcVerHist"><thead><tr><th>Cuándo</th><th>Usuario</th><th>Sector</th><th>Acción</th><th>Pedido</th><th>Comentario</th></tr></thead><tbody>'+histRows+'</tbody></table></div>',
+    acciones, 'wide');
+}
+window.mcVerVersion=mcVerVersion;
+function mcResolverForm(id, decision){
+  const v=MC.versiones.find(x=>x.id===id); if(!v) return;
+  const tit={aprobada:'Aprobar', observada:'Observar / pedir cambios', rechazada:'Rechazar', comentario:'Comentar'}[decision];
+  const pedido=decision==='observada'?'<div class="field"><label>Qué pedís</label><select id="mcResPed">'+Object.keys(MC_PEDIDO).map(p=>'<option value="'+p+'">'+esc(MC_PEDIDO[p])+'</option>').join('')+'</select></div>':'';
+  const ayuda={aprobada:'La versión queda aprobada y pasa a ser la vigente para comparar las próximas.',
+    observada:'La versión sigue en revisión. Compras / Diseño ven el pedido en el historial.',
+    rechazada:'La versión queda rechazada (no se borra). Compras tiene que generar una nueva.',
+    comentario:'Queda en el historial con tu usuario, fecha y hora. No cambia el estado.'}[decision];
+  openModal(tit+' · '+v.etiqueta,
+    '<div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">'+esc(ayuda)+'</div>'+pedido
+    +'<div class="field"><label>Comentario'+(decision==='aprobada'?' (opcional)':'')+'</label><textarea id="mcResCom"></textarea></div>',
+    '<button class="btn ghost" onclick="mcVerVersion('+id+')">Volver</button><button class="btn" id="mcResBtn" onclick="mcResolver('+id+',\''+decision+'\')">'+esc(tit)+'</button>');
+}
+window.mcResolverForm=mcResolverForm;
+async function mcPublicarLabo(id){
+  const v=MC.versiones.find(x=>x.id===id); if(!v) return;
+  if(!confirm('¿Publicar '+v.etiqueta+' en el cotizador de LABO?\n\nDesde ese momento LABO cotiza con estos costos. La versión anterior queda guardada en el historial del cotizador.')) return;
+  try{
+    const r=await mcRpc('compras_mc_publicar_labo',{p_version_id:id});
+    await mcRecargar();
+    toast('Publicada en el cotizador: '+(r&&r.items_actualizados)+' ítems actualizados'+(r&&r.items_sin_linea?' · '+r.items_sin_linea+' sin línea en el master (quedaron como estaban)':'')+'.');
+    if(r&&r.items_sin_linea) alert('Ítems del cotizador que no están en el master (quedaron con su costo anterior):\n\n'+(r.sin_linea||[]).join('\n'));
+    mcVerVersion(id);
+  }catch(e){ toast('No se pudo publicar: '+mcErr(e)); }
+}
+window.mcPublicarLabo=mcPublicarLabo;
+async function mcResolver(id, decision){
+  const com=(document.getElementById('mcResCom').value||'').trim(), pe=document.getElementById('mcResPed');
+  if(decision!=='aprobada' && !com) return toast('Escribí el comentario.');
+  const b=document.getElementById('mcResBtn'); if(b) b.disabled=true;
+  try{
+    const r=await mcRpc('compras_mc_resolver',{p_version_id:id, p_decision:decision, p_comentario:com||null, p_pedido:pe?pe.value:null});
+    await mcRecargar(); toast('Listo: '+(MC_EST[r]?MC_EST[r][1]:r)+'.'); mcVerVersion(id);
+  }catch(e){ if(b) b.disabled=false; toast('No se pudo: '+mcErr(e)); }
+}
+window.mcResolver=mcResolver;
+
+/* ---------- Insumos y precios ---------- */
+function mcToggleSoloPedir(ck){ MC.soloPedir=!!ck; mcRender(); }
+window.mcToggleSoloPedir=mcToggleSoloPedir;
+function mcRenderInsumos(inner){
+  const ns='mci', tbl='tblMcIns';
+  const base=MC.refs.filter(r=>!MC.soloPedir||r.pedir_cotizacion);
+  xlfRegister(ns,{rows:()=>base, onChange:mcRender, dateVal:r=>r.fecha||'', val:(r,c)=>c==='rub'?(r.rubro||'(sin rubro)'):c==='tipo'?(MC_TIPO[r.tipo]||r.tipo):c==='fte'?(MC_FUENTE[r.fuente]||'(sin precio)'):c==='sem'?mcSemTxt(r.semaforo):c==='prov'?(r.proveedor||'(sin proveedor)'):''});
+  const rows=_spOrdenar(ns, base.filter(r=>xlfPass(ns,r)), {cod:r=>r.codigo, nom:r=>r.nombre, rub:r=>r.rubro, tipo:r=>MC_TIPO[r.tipo], ref:r=>r.precio_usd_ref==null?null:+r.precio_usd_ref, fte:r=>MC_FUENTE[r.fuente], prov:r=>r.proveedor, fecha:r=>r.fecha, dias:r=>r.dias==null?null:+r.dias, sem:r=>mcSemTxt(r.semaforo), n:r=>+r.n_precios||0});
+  const body=rows.length?rows.map(r=>{ const aj=(r.factor_ajuste!=null&&Math.abs(+r.factor_ajuste-1)>=0.0005)?(+r.factor_ajuste-1)*100:null;
+    return '<tr style="cursor:pointer" onclick="mcVerInsumo('+r.insumo_id+')" data-q="'+esc(_syncFold([r.codigo,r.nombre,r.rubro,r.proveedor,MC_FUENTE[r.fuente]].join(' ')))+'">'
+      +'<td style="white-space:nowrap"><b>'+esc(r.codigo||'')+'</b></td><td>'+esc(r.nombre)+'</td><td>'+esc(r.rubro||'')+'</td><td>'+esc(MC_TIPO[r.tipo]||r.tipo||'')+'</td><td style="text-align:center">'+esc(r.unidad||'')+'</td>'
+      +'<td style="text-align:right"><b>'+mcUsd(r.precio_usd_ref)+'</b></td><td style="text-align:right">'+(aj==null?'':mcPct(aj))+'</td>'
+      +'<td>'+esc(MC_FUENTE[r.fuente]||'—')+'</td><td>'+esc(r.proveedor||'')+'</td><td style="text-align:center">'+(r.fecha?fmtDateCorta(r.fecha):'—')+'</td>'
+      +'<td style="text-align:right">'+(r.dias==null?'':esc(r.dias))+'</td><td style="text-align:center">'+mcSem(r.semaforo)+(r.pedir_cotizacion?' <span title="Pedir cotización" style="color:#b0584f">●</span>':'')+'</td>'
+      +'<td style="text-align:right">'+esc(r.n_precios||0)+'</td></tr>'; }).join('')
+    :mcVacio(13, MC.refs.length?'Sin insumos con esos filtros.':'Todavía no hay insumos.');
+  const extra='<label style="font-size:12px;color:var(--muted);display:flex;gap:5px;align-items:center"><input type="checkbox" '+(MC.soloPedir?'checked':'')+' onchange="mcToggleSoloPedir(this.checked)"> solo los que hay que cotizar</label>'
+    +(MC_ACC.editar?'<button class="btn sm" onclick="mcInsumoForm()">'+ICO.plus+'Nuevo insumo</button>':'');
+  inner.innerHTML='<div class="card"><div class="card-h" style="flex-wrap:wrap;gap:10px"><h3 style="margin:0">Insumos y precio de referencia</h3><span class="meta">'+rows.length+' de '+MC.refs.length+'</span></div>'
+    +'<div style="font-size:12px;color:var(--muted);padding:6px 16px 0">Precio de referencia = el mejor escalón disponible: 1) proveedor real en verde · 2) proveedor real en amarillo (ajustado por CAC) · 3) internet en verde · 4) internet en amarillo · 5) el último, en rojo, y se pide cotización. Mismo escalón: el mes más reciente y, a igual mes, el más barato. Tocá un insumo para ver todos sus precios y su respaldo.</div>'
+    +mcTools(tbl,ns,'Buscar insumo, rubro o proveedor…',extra)
+    +'<div class="tbl-hscroll tbl-compact" style="max-height:65vh"><table class="grid" id="'+tbl+'"><thead><tr>'
+    +mcTh(ns,'Código',null,'cod')+mcTh(ns,'Insumo',null,'nom')+mcTh(ns,'Rubro','rub','rub')+mcTh(ns,'Tipo','tipo','tipo')+'<th>Unidad</th>'
+    +mcTh(ns,'Precio ref. (US$ sin IVA)',null,'ref')+'<th title="Ajuste por índice CAC (en US$) aplicado a precios en amarillo/rojo">Ajuste</th>'
+    +mcTh(ns,'Fuente','fte','fte')+mcTh(ns,'Proveedor','prov','prov')+mcTh(ns,'Fecha','__fecha__','fecha')+mcTh(ns,'Días',null,'dias')+mcTh(ns,'Semáforo','sem','sem')+mcTh(ns,'Precios',null,'n')
+    +'</tr></thead><tbody>'+body+'</tbody></table></div></div>';
+}
+async function mcVerInsumo(id){
+  let ins=null, precios=[];
+  try{
+    const [a,b]=await Promise.all([ sbFetch('/compras_mc_insumos?select=*&id=eq.'+id), sbFetch('/compras_mc_precios?select=*&insumo_id=eq.'+id+'&order=fecha.desc,id.desc') ]);
+    ins=a&&a[0]; precios=b||[];
+  }catch(e){ return toast('No se pudo abrir el insumo: '+mcErr(e)); }
+  if(!ins) return toast('No se encontró el insumo.');
+  const ref=MC.refs.find(r=>r.insumo_id===id)||{};
+  const rows=precios.length?precios.map(p=>{ const esRef=p.id===ref.precio_id, desc=p.estado==='descartado';
+    return '<tr style="'+(desc?'opacity:.55;text-decoration:line-through;':'')+(esRef?'background:#f6f8f1;':'')+'">'
+      +'<td style="text-align:center">'+(esRef?'<span title="Precio de referencia">★</span>':'')+'</td>'
+      +'<td style="text-align:center;white-space:nowrap">'+fmtDate(p.fecha)+'</td><td>'+esc(MC_FUENTE[p.fuente]||p.fuente)+'</td><td>'+esc(p.proveedor||'')+'</td>'
+      +'<td style="text-align:right;white-space:nowrap">'+esc(p.moneda)+' '+fmtNum(p.precio,2)+'</td>'
+      +'<td style="text-align:center">'+(p.iva_incluido?'Sí ('+fmtNum((p.iva_pct!=null?+p.iva_pct:0.21)*100,1)+'%)':'No')+'</td>'
+      +'<td style="text-align:right">'+(+p.bonif_pct?fmtNum(p.bonif_pct*100,1)+'%':'')+'</td>'
+      +'<td style="text-align:right">'+(p.moneda==='ARS'?fmtNum(p.tc_usado,2)+(p.tc_proveedor?' <span style="color:var(--muted);font-size:11px">(prov.)</span>':' <span style="color:var(--muted);font-size:11px">(BNA)</span>'):'')+'</td>'
+      +'<td style="text-align:right"><b>'+mcUsd(p.precio_usd)+'</b></td>'
+      +'<td>'+(p.respaldo_url?'<a href="'+esc(p.respaldo_url)+'" target="_blank" rel="noopener">ver</a> ':'')+esc(p.respaldo_ref||'')+'</td>'
+      +'<td style="font-size:12px">'+esc(p.observaciones||'')+(desc&&p.motivo_descarte?' <i>(descartado: '+esc(p.motivo_descarte)+')</i>':'')+'</td>'
+      +'<td style="font-size:11.5px;color:var(--muted)">'+esc(p.creado_por||'')+'</td>'
+      +'<td>'+(MC_ACC.editar&&!desc&&p.fuente!=='migracion'?'<button class="btn ghost sm" onclick="mcDescartarForm('+p.id+','+id+')">Descartar</button>':'')+'</td></tr>'; }).join('')
+    :mcVacio(13,'Sin precios cargados.');
+  openModal(ins.codigo+' · '+ins.nombre,
+    '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;margin-bottom:12px">'
+      +'<span><b>Rubro:</b> '+esc(ins.rubro||'—')+(ins.subrubro?' / '+esc(ins.subrubro):'')+'</span><span><b>Unidad:</b> '+esc(ins.unidad)+'</span>'
+      +'<span><b>Tipo:</b> '+esc(MC_TIPO[ins.tipo]||ins.tipo)+'</span><span><b>Ajuste:</b> '+esc(MC_INDICE[ins.indice_ajuste]||ins.indice_ajuste)+'</span>'
+      +(ins.proveedor_habitual?'<span><b>Proveedor habitual:</b> '+esc(ins.proveedor_habitual)+'</span>':'')
+      +(ins.articulo_tango?'<span><b>Artículo Tango:</b> '+esc(ins.articulo_tango)+'</span>':'')+'</div>'
+    +'<div style="padding:9px 12px;border-radius:9px;background:#f6f8f1;font-size:12.5px;margin-bottom:12px">Referencia hoy: <b>'+mcUsd(ref.precio_usd_ref)+'</b> por '+esc(ins.unidad)+' · '+mcSem(ref.semaforo)
+      +(ref.pedir_cotizacion?' · <b style="color:#b0584f">pedir cotización</b>':'')+'</div>'
+    +'<div class="tbl-hscroll tbl-compact" style="max-height:50vh"><table class="grid" id="tblMcPrecios"><thead><tr><th></th><th>Fecha</th><th>Fuente</th><th>Proveedor</th><th>Precio</th><th>IVA incl.</th><th>Bonif.</th><th>TC</th><th>Neto US$</th><th>Respaldo</th><th>Observaciones</th><th>Cargó</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+    +'<div style="font-size:11.5px;color:var(--muted);margin-top:8px">Los precios no se editan ni se borran: si uno está mal, se descarta (queda registrado) y se carga uno nuevo.</div>',
+    (MC_ACC.editar?'<button class="btn" onclick="mcPrecioForm('+id+')">'+ICO.plus+'Cargar precio</button>':'')+'<button class="btn ghost" onclick="closeModal()">Cerrar</button>', 'xwide');
+}
+window.mcVerInsumo=mcVerInsumo;
+function mcPrecioForm(insumoId){
+  if(!MC_ACC.editar) return;
+  const r=MC.refs.find(x=>x.insumo_id===insumoId)||{}, hoy=new Date().toISOString().slice(0,10);
+  const fuentes=['presupuesto','lista_proveedor','comparativa','tango_oc','internet','manual'];
+  openModal('Cargar precio · '+(r.codigo||'')+' '+(r.nombre||''),
+    '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 14px">'
+    +'<div class="field"><label>Fuente</label><select id="mcPrFte" onchange="mcPrecioPreview(true)">'+fuentes.map(f=>'<option value="'+f+'">'+esc(MC_FUENTE[f])+'</option>').join('')+'</select></div>'
+    +'<div class="field"><label>Fecha del precio</label><input id="mcPrFecha" type="date" value="'+hoy+'"></div>'
+    +'<div class="field"><label>Válido hasta (opcional)</label><input id="mcPrHasta" type="date"></div>'
+    +'<div class="field"><label>Moneda</label><select id="mcPrMon" onchange="mcPrecioPreview()"><option>ARS</option><option>USD</option></select></div>'
+    +'<div class="field"><label>Precio por '+esc(r.unidad||'unidad')+'</label><input id="mcPrPrecio" type="number" step="0.01" min="0" oninput="mcPrecioPreview()"></div>'
+    +'<div class="field"><label>Bonificación %</label><input id="mcPrBonif" type="number" step="0.1" min="0" value="0" oninput="mcPrecioPreview()"></div>'
+    +'<div class="field"><label>¿El precio incluye IVA?</label><select id="mcPrIva" onchange="mcPrecioPreview()"><option value="0">No, es sin IVA</option><option value="1">Sí, incluye IVA (se descuenta)</option></select></div>'
+    +'<div class="field"><label>Alícuota IVA %</label><input id="mcPrIvaPct" type="number" step="0.5" value="21" oninput="mcPrecioPreview()"></div>'
+    +'<div class="field"><label>TC que usó el proveedor (si lo informó)</label><input id="mcPrTc" type="number" step="0.01" placeholder="vacío = BNA de la fecha" oninput="mcPrecioPreview()"></div>'
+    +'<div class="field"><label>Proveedor</label><input id="mcPrProv" value="'+esc(r.proveedor&&r.fuente!=='migracion'?r.proveedor:'')+'"></div>'
+    +'<div class="field"><label>N° presupuesto / OC / lista</label><input id="mcPrRef"></div>'
+    +'<div class="field"><label>Link al respaldo</label><input id="mcPrUrl" placeholder="https://… (PDF, lista, página)"></div>'
+    +'</div>'
+    +'<div class="field"><label style="display:flex;gap:6px;align-items:center;text-transform:none;letter-spacing:0"><input type="checkbox" id="mcPrFlete" style="width:auto"> El precio incluye flete</label></div>'
+    +'<div class="field"><label>Observaciones</label><textarea id="mcPrObs"></textarea></div>'
+    +'<div id="mcPrPrev" style="padding:9px 12px;border-radius:9px;background:#f6f8f1;font-size:12.5px"></div>',
+    '<button class="btn ghost" onclick="mcVerInsumo('+insumoId+')">Volver</button><button class="btn" id="mcPrBtn" onclick="mcPrecioGuardar('+insumoId+')">Guardar precio</button>', 'wide');
+  mcPrecioPreview(true);
+}
+window.mcPrecioForm=mcPrecioForm;
+function mcPrecioPreview(cambioFuente){
+  const g=id=>document.getElementById(id); if(!g('mcPrPrev')) return;
+  const fte=g('mcPrFte').value;
+  if(cambioFuente && fte==='internet') g('mcPrIva').value='1';   // en internet los precios se publican con IVA
+  const precio=+g('mcPrPrecio').value||0, bon=(+g('mcPrBonif').value||0)/100, iva=g('mcPrIva').value==='1', ivaPct=(+g('mcPrIvaPct').value||0)/100;
+  const mon=g('mcPrMon').value, tc=+g('mcPrTc').value||MC.bna;
+  const neto=precio*(1-bon)/(iva?1+ivaPct:1), usd=mon==='USD'?neto:(tc?neto/tc:null);
+  g('mcPrPrev').innerHTML='Neto sin IVA: <b>'+esc(mon)+' '+fmtNum(neto,2)+'</b>'+(mon==='ARS'?' → <b>'+mcUsd(usd)+'</b> con TC '+fmtNum(tc,2)+(g('mcPrTc').value?' (del proveedor)':' (BNA de hoy; al guardar se usa el BNA de la fecha del precio)'):'')
+    +(fte==='internet'?'<div style="margin-top:6px;color:#8a6a2c"><b>Internet:</b> el costo se toma siempre <b>sin IVA</b>. Si la página ya muestra el precio neto, elegí «No, es sin IVA» y escribí «sin IVA» en observaciones. Cargá la mediana de varias páginas, nunca la más barata.</div>':'');
+}
+window.mcPrecioPreview=mcPrecioPreview;
+async function mcPrecioGuardar(insumoId){
+  const g=id=>document.getElementById(id), v=id=>(g(id).value||'').trim();
+  const precio=+v('mcPrPrecio');
+  if(!(precio>0)) return toast('Poné el precio.');
+  if(!v('mcPrFecha')) return toast('Poné la fecha del precio.');
+  const fte=v('mcPrFte');
+  if(fte!=='internet' && fte!=='manual' && !v('mcPrProv')) return toast('Poné el proveedor.');
+  if(!v('mcPrRef') && !v('mcPrUrl') && fte!=='manual') return toast('Poné el respaldo: N° de presupuesto/OC/lista o un link.');
+  const row={insumo_id:insumoId, fecha:v('mcPrFecha'), precio:precio, moneda:v('mcPrMon'), iva_incluido:v('mcPrIva')==='1',
+    iva_pct:(v('mcPrIvaPct')===''?21:+v('mcPrIvaPct'))/100, bonif_pct:(+v('mcPrBonif')||0)/100, tc_proveedor:+v('mcPrTc')||null, flete_incluido:g('mcPrFlete').checked,
+    proveedor:v('mcPrProv')||null, fuente:fte, respaldo_url:v('mcPrUrl')||null, respaldo_ref:v('mcPrRef')||null, vigente_hasta:v('mcPrHasta')||null, observaciones:v('mcPrObs')||null};
+  const b=g('mcPrBtn'); if(b) b.disabled=true;
+  try{ await sbFetch('/compras_mc_precios',{method:'POST', body:JSON.stringify(row), prefer:'return=minimal'}); toast('Precio cargado.'); await mcRecargar(); mcVerInsumo(insumoId); }
+  catch(e){ if(b) b.disabled=false; toast('No se pudo guardar: '+mcErr(e)); }
+}
+window.mcPrecioGuardar=mcPrecioGuardar;
+function mcDescartarForm(precioId, insumoId){
+  openModal('Descartar precio',
+    '<div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">El precio no se borra: queda tachado en el historial con el motivo, y deja de usarse como referencia.</div>'
+    +'<div class="field"><label>Motivo</label><textarea id="mcDesMot" placeholder="Ej.: unidad equivocada, era precio con IVA, presupuesto vencido…"></textarea></div>',
+    '<button class="btn ghost" onclick="mcVerInsumo('+insumoId+')">Volver</button><button class="btn" onclick="mcDescartar('+precioId+','+insumoId+')">Descartar</button>');
+}
+window.mcDescartarForm=mcDescartarForm;
+async function mcDescartar(precioId, insumoId){
+  const mot=(document.getElementById('mcDesMot').value||'').trim(); if(!mot) return toast('Escribí el motivo.');
+  try{ await sbFetch('/compras_mc_precios?id=eq.'+precioId,{method:'PATCH', body:JSON.stringify({estado:'descartado', motivo_descarte:mot}), prefer:'return=minimal'}); toast('Precio descartado.'); await mcRecargar(); mcVerInsumo(insumoId); }
+  catch(e){ toast('No se pudo descartar: '+mcErr(e)); }
+}
+window.mcDescartar=mcDescartar;
+function mcInsumoForm(){
+  if(!MC_ACC.editar) return;
+  const rubros=[...new Set(MC.refs.map(r=>r.rubro).filter(Boolean))].sort();
+  openModal('Nuevo insumo',
+    '<datalist id="mcRubros">'+rubros.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist>'
+    +'<div class="field"><label>Nombre</label><input id="mcInNom" placeholder="Ej.: Placa OSB 18 mm 1,22 × 2,44"></div>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 14px">'
+    +'<div class="field"><label>Rubro</label><input id="mcInRub" list="mcRubros"></div>'
+    +'<div class="field"><label>Subrubro</label><input id="mcInSub"></div>'
+    +'<div class="field"><label>Unidad</label><input id="mcInUni" placeholder="m², un., kg, hs.…"></div>'
+    +'<div class="field"><label>Tipo</label><select id="mcInTipo" onchange="document.getElementById(\'mcInIdx\').value=this.value===\'mano_obra\'?\'cac_mano_obra\':(this.value===\'material\'?\'cac_materiales\':\'cac_general\')">'+Object.keys(MC_TIPO).map(t=>'<option value="'+t+'">'+esc(MC_TIPO[t])+'</option>').join('')+'</select></div>'
+    +'<div class="field"><label>Se ajusta por</label><select id="mcInIdx">'+Object.keys(MC_INDICE).map(t=>'<option value="'+t+'"'+(t==='cac_materiales'?' selected':'')+'>'+esc(MC_INDICE[t])+'</option>').join('')+'</select></div>'
+    +'<div class="field"><label>Artículo Tango (opcional)</label><input id="mcInArt"></div></div>'
+    +'<div class="field"><label>Proveedor habitual (opcional)</label><input id="mcInProv"></div>'
+    +'<div class="field"><label>Notas</label><textarea id="mcInNotas"></textarea></div>',
+    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="mcInBtn" onclick="mcInsumoGuardar()">Crear insumo</button>', 'wide');
+}
+window.mcInsumoForm=mcInsumoForm;
+async function mcInsumoGuardar(){
+  const v=id=>(document.getElementById(id).value||'').trim();
+  if(!v('mcInNom')) return toast('Poné el nombre.');
+  if(!v('mcInUni')) return toast('Poné la unidad.');
+  const row={nombre:v('mcInNom'), rubro:v('mcInRub')||null, subrubro:v('mcInSub')||null, unidad:v('mcInUni'), tipo:v('mcInTipo'), indice_ajuste:v('mcInIdx'),
+    articulo_tango:v('mcInArt')||null, proveedor_habitual:v('mcInProv')||null, notas:v('mcInNotas')||null};
+  const b=document.getElementById('mcInBtn'); if(b) b.disabled=true;
+  try{ const r=await sbFetch('/compras_mc_insumos',{method:'POST', body:JSON.stringify(row)}); const nuevo=r&&r[0]; toast('Insumo '+((nuevo&&nuevo.codigo)||'')+' creado. Cargale un precio.'); await mcRecargar(); if(nuevo) mcPrecioForm(nuevo.id); else closeModal(); }
+  catch(e){ if(b) b.disabled=false; toast('No se pudo crear: '+mcErr(e)); }
+}
+window.mcInsumoGuardar=mcInsumoGuardar;
+
+/* ---------- APU ---------- */
+function mcRenderApu(inner){
+  const ns='mca', tbl='tblMcApu';
+  xlfRegister(ns,{rows:()=>MC.apus, onChange:mcRender, val:(a,c)=>c==='rub'?(a.rubro||'(sin rubro)'):c==='sem'?mcSemTxt(a.semaforo):''});
+  const rows=_spOrdenar(ns, MC.apus.filter(a=>xlfPass(ns,a)), {cod:a=>a.codigo, nom:a=>a.nombre, rub:a=>a.rubro, mo:a=>+a.mo_usd||0, mat:a=>+a.mat_usd||0, tot:a=>+a.total_usd||0, sem:a=>mcSemTxt(a.semaforo), n:a=>+a.n_componentes||0});
+  const body=rows.length?rows.map(a=>'<tr style="cursor:pointer" onclick="mcVerApu('+a.apu_id+')" data-q="'+esc(_syncFold([a.codigo,a.nombre,a.rubro].join(' ')))+'">'
+      +'<td style="white-space:nowrap"><b>'+esc(a.codigo||'')+'</b></td><td>'+esc(a.nombre)+'</td><td>'+esc(a.rubro||'')+'</td><td style="text-align:center">'+esc(a.unidad||'')+'</td>'
+      +'<td style="text-align:right">'+mcUsd(a.mo_usd)+'</td><td style="text-align:right">'+mcUsd(a.mat_usd)+'</td><td style="text-align:right"><b>'+mcUsd(a.total_usd)+'</b></td>'
+      +'<td style="text-align:center">'+mcSem(a.semaforo)+'</td><td style="text-align:right">'+esc(a.n_componentes||0)+'</td></tr>').join('')
+    :mcVacio(9, MC.apus.length?'Sin APU con esos filtros.':'Todavía no hay APU.');
+  inner.innerHTML='<div class="card"><div class="card-h" style="flex-wrap:wrap;gap:10px"><h3 style="margin:0">APU · análisis de precio unitario</h3><span class="meta">'+rows.length+' de '+MC.apus.length+'</span></div>'
+    +'<div style="font-size:12px;color:var(--muted);padding:6px 16px 0">Cada APU es una receta: qué insumos lleva por unidad (rendimiento + desperdicio). Su costo se recalcula solo con el precio de referencia de cada insumo. Tocá uno para ver o ajustar la receta.</div>'
+    +mcTools(tbl,ns,'Buscar APU…', MC_ACC.editar?'<button class="btn sm" onclick="mcApuForm()">'+ICO.plus+'Nuevo APU</button>':'')
+    +'<div class="tbl-hscroll tbl-compact" style="max-height:65vh"><table class="grid" id="'+tbl+'"><thead><tr>'
+    +mcTh(ns,'Código',null,'cod')+mcTh(ns,'APU',null,'nom')+mcTh(ns,'Rubro','rub','rub')+'<th>Unidad</th>'+mcTh(ns,'MO US$',null,'mo')+mcTh(ns,'Material US$',null,'mat')+mcTh(ns,'Total US$',null,'tot')+mcTh(ns,'Semáforo','sem','sem')+mcTh(ns,'Insumos',null,'n')
+    +'</tr></thead><tbody>'+body+'</tbody></table></div></div>';
+}
+async function mcVerApu(apuId){
+  let apu=null, comps=[];
+  try{
+    const [a,b]=await Promise.all([ sbFetch('/compras_mc_apu?select=*&id=eq.'+apuId), sbFetch('/compras_mc_apu_componentes?select=*&apu_id=eq.'+apuId+'&order=orden,id') ]);
+    apu=a&&a[0]; comps=b||[];
+  }catch(e){ return toast('No se pudo abrir el APU: '+mcErr(e)); }
+  if(!apu) return toast('No se encontró el APU.');
+  const costo=MC.apus.find(x=>x.apu_id===apuId)||{}, ed=MC_ACC.editar;
+  const rows=comps.length?comps.map(c=>{ const r=MC.refs.find(x=>x.insumo_id===c.insumo_id)||{};
+    const sub=(+c.rendimiento||0)*(1+(+c.desperdicio_pct||0))*(+r.precio_usd_ref||0);
+    return '<tr><td style="white-space:nowrap"><a href="#" onclick="mcVerInsumo('+c.insumo_id+');return false"><b>'+esc(r.codigo||('#'+c.insumo_id))+'</b></a></td><td>'+esc(r.nombre||'')+'</td><td>'+esc(MC_TIPO[r.tipo]||'')+'</td><td style="text-align:center">'+esc(r.unidad||'')+'</td>'
+      +'<td style="text-align:right">'+(ed?'<input id="mcCR'+c.id+'" type="number" step="0.0001" value="'+esc(c.rendimiento)+'" style="width:90px;text-align:right">':fmtNum(c.rendimiento,4))+'</td>'
+      +'<td style="text-align:right">'+(ed?'<input id="mcCD'+c.id+'" type="number" step="0.1" value="'+esc(String(Math.round((+c.desperdicio_pct||0)*10000)/100))+'" style="width:70px;text-align:right">':fmtNum((+c.desperdicio_pct||0)*100,1)+'%')+'</td>'
+      +'<td style="text-align:right">'+mcUsd(r.precio_usd_ref)+'</td><td style="text-align:right"><b>'+mcUsd(sub)+'</b></td><td style="text-align:center">'+mcSem(r.semaforo)+'</td>'
+      +'<td style="white-space:nowrap">'+(ed?'<button class="btn ghost sm" onclick="mcCompGuardar('+c.id+','+apuId+')">Guardar</button> <button class="iconbtn del" title="Quitar de la receta" onclick="mcCompQuitar('+c.id+','+apuId+')">'+ICO.del+'</button>':'')+'</td></tr>'; }).join('')
+    :mcVacio(10,'Esta receta todavía no tiene insumos.');
+  const lista=MC.refs.map(r=>'<option value="'+esc(r.codigo+' · '+r.nombre)+'">').join('');
+  const agregar=ed?'<div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-top:12px">'
+      +'<datalist id="mcInsList">'+lista+'</datalist>'
+      +'<div class="field" style="flex:1;min-width:260px;margin:0"><label>Agregar insumo</label><input id="mcCompIns" list="mcInsList" placeholder="Escribí código o nombre…"></div>'
+      +'<div class="field" style="width:120px;margin:0"><label>Rendimiento</label><input id="mcCompRend" type="number" step="0.0001" value="1"></div>'
+      +'<div class="field" style="width:110px;margin:0"><label>Desperdicio %</label><input id="mcCompDesp" type="number" step="0.1" value="0"></div>'
+      +'<button class="btn sm" onclick="mcCompAgregar('+apuId+')">'+ICO.plus+'Agregar</button></div>':'';
+  openModal(apu.codigo+' · '+apu.nombre,
+    '<div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12.5px;margin-bottom:12px"><span><b>Rubro:</b> '+esc(apu.rubro||'—')+'</span><span><b>Unidad:</b> '+esc(apu.unidad)+'</span>'
+      +'<span><b>Alcance:</b> '+esc(({ambas:'LABO y 4housing', labo:'LABO', '4housing':'4housing'})[apu.alcance]||apu.alcance)+'</span>'
+      +'<span><b>Costo hoy:</b> '+mcUsd(costo.total_usd)+' por '+esc(apu.unidad)+' (MO '+mcUsd(costo.mo_usd)+' · material '+mcUsd(costo.mat_usd)+')</span> '+mcSem(costo.semaforo)+'</div>'
+    +'<div class="tbl-hscroll tbl-compact" style="max-height:50vh"><table class="grid" id="tblMcComp"><thead><tr><th>Insumo</th><th>Detalle</th><th>Tipo</th><th>Unidad</th><th>Rendimiento</th><th>Desperdicio</th><th>Precio ref.</th><th>Subtotal</th><th>Semáforo</th><th></th></tr></thead><tbody>'+rows+'</tbody></table></div>'
+    +agregar
+    +(ed?'<div style="font-size:11.5px;color:var(--muted);margin-top:8px">Cambiar la receta mueve el costo de todos los costeos que usan este APU. Queda registrado en la auditoría y se ve en la próxima versión.</div>':''),
+    '<button class="btn ghost" onclick="closeModal()">Cerrar</button>', 'xwide');
+}
+window.mcVerApu=mcVerApu;
+async function mcCompGuardar(compId, apuId){
+  const rend=+document.getElementById('mcCR'+compId).value, desp=(+document.getElementById('mcCD'+compId).value||0)/100;
+  if(!(rend>=0)) return toast('Rendimiento inválido.');
+  try{ await sbFetch('/compras_mc_apu_componentes?id=eq.'+compId,{method:'PATCH', body:JSON.stringify({rendimiento:rend, desperdicio_pct:desp}), prefer:'return=minimal'}); toast('Receta actualizada.'); await mcRecargar(); mcVerApu(apuId); }
+  catch(e){ toast('No se pudo guardar: '+mcErr(e)); }
+}
+window.mcCompGuardar=mcCompGuardar;
+async function mcCompQuitar(compId, apuId){
+  if(!confirm('¿Quitar este insumo de la receta del APU?')) return;
+  try{ await sbFetch('/compras_mc_apu_componentes?id=eq.'+compId,{method:'DELETE', prefer:'return=minimal'}); toast('Insumo quitado.'); await mcRecargar(); mcVerApu(apuId); }
+  catch(e){ toast('No se pudo quitar: '+mcErr(e)); }
+}
+window.mcCompQuitar=mcCompQuitar;
+async function mcCompAgregar(apuId){
+  const txt=(document.getElementById('mcCompIns').value||'').trim(), cod=txt.split(' · ')[0].trim();
+  const r=MC.refs.find(x=>x.codigo===cod)||MC.refs.find(x=>(x.codigo+' · '+x.nombre)===txt);
+  if(!r) return toast('Elegí un insumo de la lista (o crealo antes en «Insumos y precios»).');
+  const rend=+document.getElementById('mcCompRend').value, desp=(+document.getElementById('mcCompDesp').value||0)/100;
+  if(!(rend>0)) return toast('Poné el rendimiento.');
+  try{ await sbFetch('/compras_mc_apu_componentes',{method:'POST', body:JSON.stringify({apu_id:apuId, insumo_id:r.insumo_id, rendimiento:rend, desperdicio_pct:desp, orden:99}), prefer:'return=minimal'}); toast('Insumo agregado.'); await mcRecargar(); mcVerApu(apuId); }
+  catch(e){ toast('No se pudo agregar: '+mcErr(e)); }
+}
+window.mcCompAgregar=mcCompAgregar;
+function mcApuForm(){
+  if(!MC_ACC.editar) return;
+  const rubros=[...new Set(MC.apus.map(a=>a.rubro).filter(Boolean))].sort();
+  openModal('Nuevo APU',
+    '<datalist id="mcApuRubros">'+rubros.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist>'
+    +'<div class="field"><label>Nombre</label><input id="mcApNom" placeholder="Ej.: Muro exterior OSB + lana + chapa, por m²"></div>'
+    +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0 14px">'
+    +'<div class="field"><label>Rubro</label><input id="mcApRub" list="mcApuRubros"></div>'
+    +'<div class="field"><label>Unidad</label><input id="mcApUni" placeholder="m², un., ml…"></div>'
+    +'<div class="field"><label>Alcance</label><select id="mcApAlc"><option value="ambas">LABO y 4housing</option><option value="labo">LABO</option><option value="4housing">4housing</option></select></div></div>'
+    +'<div class="field"><label>Notas</label><textarea id="mcApNotas"></textarea></div>',
+    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="mcApBtn" onclick="mcApuGuardar()">Crear APU</button>', 'wide');
+}
+window.mcApuForm=mcApuForm;
+async function mcApuGuardar(){
+  const v=id=>(document.getElementById(id).value||'').trim();
+  if(!v('mcApNom')) return toast('Poné el nombre.');
+  if(!v('mcApUni')) return toast('Poné la unidad.');
+  const b=document.getElementById('mcApBtn'); if(b) b.disabled=true;
+  try{ const r=await sbFetch('/compras_mc_apu',{method:'POST', body:JSON.stringify({nombre:v('mcApNom'), rubro:v('mcApRub')||null, unidad:v('mcApUni'), alcance:v('mcApAlc'), notas:v('mcApNotas')||null})});
+    const nuevo=r&&r[0]; toast('APU '+((nuevo&&nuevo.codigo)||'')+' creado: agregale los insumos.'); await mcRecargar(); if(nuevo) mcVerApu(nuevo.id); else closeModal(); }
+  catch(e){ if(b) b.disabled=false; toast('No se pudo crear: '+mcErr(e)); }
+}
+window.mcApuGuardar=mcApuGuardar;
 
 /* ================================================================
    ARRANQUE
