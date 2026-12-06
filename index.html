@@ -19463,7 +19463,9 @@ function mcRenderCosteo(inner){
   inner.innerHTML='<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">'+volver
       +'<div style="font-size:15px;font-weight:700;color:var(--ink)">'+esc(k.codigo)+' · '+esc(k.nombre)+'</div>'
       +'<span style="margin-left:auto;display:flex;gap:8px">'
-      +(MC_ACC.editar?'<button class="btn" onclick="mcGenerarVersionForm('+k.id+')">'+ICO.plus+'Generar versión</button>':'')+'</span></div>'
+      +(MC_ACC.editar?'<button class="btn'+(k.codigo==='LABO-CATALOGO'?' ghost':'')+'" onclick="mcGenerarVersionForm('+k.id+')">'+ICO.plus+'Generar versión</button>':'')
+      +(k.codigo==='LABO-CATALOGO'&&(MC_ACC.editar||MC_ACC.aprobar)?'<button class="btn" onclick="mcPublicarDesdeCosteo('+k.id+')">Publicar en el cotizador de LABO</button>':'')+'</span></div>'
+    +(k.codigo==='LABO-CATALOGO'?'<div style="font-size:12px;color:var(--muted);margin:-4px 0 12px">Para que el cotizador use costos nuevos: <b>1)</b> Generar versión (foto del costo de hoy) → <b>2)</b> si se movió más de '+fmtNum(mcUmbral(),0)+'% la aprueba Comercial; si no, se aprueba sola → <b>3)</b> Publicar en el cotizador.</div>':'')
     +'<div class="card"><div class="card-h"><h3 style="margin:0">Costo de hoy vs. versión vigente</h3><span class="meta">'+(vig?esc(vig.etiqueta)+' · TC '+fmtNum(vig.tc,0)+(vig.estado==='publicada'?' · es la que usa el cotizador':' · aprobada, sin publicar al cotizador'):'sin versión vigente')+'</span></div>'
       +aviso
       +'<div class="tbl-hscroll tbl-compact" style="padding-top:8px"><table class="grid" id="tblMcResumen"><thead><tr><th>Variante</th><th>Costo hoy (base)</th><th>US$/m²</th><th>Vigente</th><th>Variación</th><th>Precios</th></tr></thead><tbody>'+resumen+'</tbody></table></div>'
@@ -19579,6 +19581,21 @@ function mcResolverForm(id, decision){
     '<button class="btn ghost" onclick="mcVerVersion('+id+')">Volver</button><button class="btn" id="mcResBtn" onclick="mcResolver('+id+',\''+decision+'\')">'+esc(tit)+'</button>');
 }
 window.mcResolverForm=mcResolverForm;
+// Botón visible en el costeo: publica la última versión aprobada; si no hay, explica qué falta.
+function mcPublicarDesdeCosteo(costeoId){
+  const vs=MC.versiones.filter(v=>v.costeo_id===costeoId).sort((a,b)=>String(b.creada_en).localeCompare(String(a.creada_en)));
+  const apr=vs.find(v=>v.estado==='aprobada');
+  if(apr) return mcPublicarLabo(apr.id);
+  const rev=vs.find(v=>v.estado==='en_revision');
+  if(rev){ toast('La versión '+rev.etiqueta+' está esperando la aprobación de Comercial: cuando se apruebe, se publica.'); return mcVerVersion(rev.id); }
+  const pub=vs.find(v=>v.estado==='publicada');
+  if(MC_ACC.editar){
+    if(confirm('No hay una versión nueva para publicar'+(pub?' (el cotizador ya usa '+pub.etiqueta+')':'')+'.\n\nPrimero hay que generar una versión con el costo de hoy: si se movió hasta '+fmtNum(mcUmbral(),0)+'% se aprueba sola y la publicás en el paso siguiente.\n\n¿Generar la versión ahora?')) mcGenerarVersionForm(costeoId);
+  } else {
+    toast('No hay una versión nueva para publicar'+(pub?' (el cotizador ya usa '+pub.etiqueta+')':'')+'. Compras tiene que generar una versión con el costo de hoy.');
+  }
+}
+window.mcPublicarDesdeCosteo=mcPublicarDesdeCosteo;
 async function mcPublicarLabo(id){
   const v=MC.versiones.find(x=>x.id===id); if(!v) return;
   if(!confirm('¿Publicar '+v.etiqueta+' en el cotizador de LABO?\n\nDesde ese momento LABO cotiza con estos costos. La versión anterior queda guardada en el historial del cotizador.')) return;
