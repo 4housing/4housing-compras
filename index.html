@@ -19265,8 +19265,8 @@ const MC_SECC={base:'Base', mod:'MOD propia', equipamiento:'Equipamiento', confi
 const MC_DECISION={aprobada:'Aprobó', observada:'Observó', rechazada:'Rechazó', comentario:'Comentó'};
 const MC_SECTOR={comercial:'Comercial', compras:'Compras', diseno:'Diseño'};
 const MC_EST={en_revision:['b-ambar','En revisión'], aprobada:['b-verde','Aprobada'], rechazada:['b-rojo','Rechazada'], publicada:['b-azul','Publicada']};
-function mcSemTxt(s){ return s==='verde'?'Verde':s==='amarillo'?'Amarillo':s==='rojo'?'Rojo':'Sin precio'; }
-function mcSem(s){ const c=s==='verde'?'b-verde':s==='amarillo'?'b-ambar':'b-rojo'; return '<span class="badge '+c+'" style="font-size:9.5px">'+mcSemTxt(s)+'</span>'; }
+function mcSemTxt(s){ return s==='verde'?'Verde':s==='amarillo'?'Amarillo':s==='rojo'?'Rojo':s==='proyecto'?'Precio del proyecto':s==='falta_definir'?'Falta definir':'Sin precio'; }
+function mcSem(s, tip){ const c=s==='verde'?'b-verde':s==='amarillo'?'b-ambar':s==='proyecto'?'b-azul':'b-rojo'; return '<span class="badge '+c+'" style="font-size:9.5px"'+(tip?' title="'+esc(tip)+'"':'')+'>'+mcSemTxt(s)+'</span>'; }
 function mcEst(e){ const x=MC_EST[e]||['b-gris',e||'—']; return '<span class="badge '+x[0]+'" style="font-size:9.5px">'+esc(x[1])+'</span>'; }
 function mcUsd(v,d){ return (v==null||v===''||isNaN(+v))?'—':'US$ '+fmtNum(+v, d==null?2:d); }
 function mcUmbral(){ const u=+MC.cfg.umbral_aprobacion_pct; return isNaN(u)?3:u; }
@@ -19420,7 +19420,7 @@ function mcRenderCosteo(inner){
   if(!MC.variante||vars.indexOf(MC.variante)<0) MC.variante=vars[0];
   const vig=mcVigente(k.id), tot=MC.tot||{}, models=par.models||{};
   // semáforo por variante (peor de las líneas con cantidad)
-  const semVar={}; const rank={verde:0, amarillo:1, rojo:2};
+  const semVar={}; const rank={verde:0, proyecto:0, amarillo:1, rojo:2, falta_definir:3};
   MC.calc.forEach(c=>{ if(!(+c.cantidad)) return; const s=c.semaforo||'rojo'; if(semVar[c.variante]==null||rank[s]>rank[semVar[c.variante]]) semVar[c.variante]=s; });
   const resumen=vars.map(v=>{
     const hoy=tot[v]&&tot[v].base, ant=vig&&vig.totales&&vig.totales[v]&&vig.totales[v].base;
@@ -19455,7 +19455,7 @@ function mcRenderCosteo(inner){
       +'<td>'+esc(MC_SECC[c.seccion]||c.seccion)+'</td><td>'+esc(grupo(c))+'</td><td style="white-space:nowrap">'+esc(c.apu_codigo||'')+'</td><td>'+esc(c.apu_nombre||'')+'</td>'
       +'<td style="text-align:center">'+esc(c.unidad||'')+'</td><td style="text-align:right">'+fmtNum(c.cantidad,2)+'</td>'
       +'<td style="text-align:right">'+mcUsd(c.mo_unit_usd)+'</td><td style="text-align:right">'+mcUsd(c.mat_unit_usd)+'</td>'
-      +'<td style="text-align:right"><b>'+mcUsd(c.subtotal_usd)+'</b></td><td style="text-align:center">'+mcSem(c.semaforo)+'</td></tr>'; }).join('')
+      +'<td style="text-align:right"><b>'+mcUsd(c.subtotal_usd)+'</b></td><td style="text-align:center">'+mcSem(c.semaforo, c.precio_justificacion||c.precio_regla||'')+'</td></tr>'; }).join('')
     :mcVacio(10,'Sin líneas con esos filtros.');
   const varSel='<select onchange="mcSetVariante(this.value)" style="border:1px solid var(--line-strong);border-radius:8px;padding:6px 8px;font-size:13px">'+vars.map(v=>'<option'+(v===MC.variante?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select>';
   const extra='<label style="font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center">Variante '+varSel+'</label>'
