@@ -8993,6 +8993,7 @@ function comprasGuia(){
   +cgSec('1. Solapa «Órdenes de gasto»',
     '<h4>Panel de totales (arriba)</h4>'
     +'<p>Comprometido, Certificado, Liberado a pagar, Pagado y Cerrado (sin costo). Si hacés clic en uno, la lista se filtra a las OG que lo componen.</p>'
+    +'<div class="nota"><b>Liberado a pagar</b> es lo que ya está liberado y todavía no se pagó, calculado OG por OG (nunca da negativo). Un pago hecho antes de certificar o liberar (un adelanto o una transferencia de Uruguay) figura en <b>Pagado</b>, pero no se resta de lo pendiente de otras OG.</div>'
     +'<h4>Filtros</h4><ul>'
     +'<li><b>Buscador</b> y listas <b>Estado</b>, <b>Comprador</b>, <b>Proveedor</b> y <b>Se paga desde</b> (<i>Caja</i> o <i>Santander UY</i>: sirve para ver todas las OG de facturas de Uruguay).</li>'
     +'<li><b>Solo mis OG</b> y <b>Con pendientes</b>.</li>'
@@ -9362,14 +9363,16 @@ async function _renderComprasImpl(){
   let ogs=ogsAll.filter(o=>ogxPass(o)&&kpiPass(o)&&ogBuscaPass(o));
   OG_VISIBLE_IDS=ogs.map(o=>o.id);
 
-  const acc={ARS:{comp:0,cert:0,lib:0,pag:0,cer:0}, USD:{comp:0,cert:0,lib:0,pag:0,cer:0}};
-  ogs.forEach(o=>{ const m=ogMonedaCode(o); acc[m].comp+=ogTotal(o); acc[m].cert+=ogAcumMonto(o); acc[m].lib+=ogLiberado(o); acc[m].pag+=ogPagado(o); acc[m].cer+=ogCerradoMonto(o); });
+  const acc={ARS:{comp:0,cert:0,lib:0,pag:0,cer:0,pend:0}, USD:{comp:0,cert:0,lib:0,pag:0,cer:0,pend:0}};
+  // «Liberado a pagar» = por OG, lo liberado que todavía no se pagó (nunca negativo). Un pago sin certificar/liberar
+  // (adelanto, transferencia de Uruguay) no se resta del pendiente de otras OG; coincide con el filtro al hacer clic (kpiPass).
+  ogs.forEach(o=>{ const m=ogMonedaCode(o); acc[m].comp+=ogTotal(o); acc[m].cert+=ogAcumMonto(o); acc[m].lib+=ogLiberado(o); acc[m].pag+=ogPagado(o); acc[m].cer+=ogCerradoMonto(o); acc[m].pend+=Math.max(0, ogLiberado(o)-ogPagado(o)); });
   const kf=x=>(+x||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2});
   const dual=(ars,usd)=>'<div style="font-size:20px;line-height:1.3">$ '+kf(ars)+'</div><div style="font-size:20px;line-height:1.3;color:var(--olive-deep)">US$ '+kf(usd)+'</div>';
   const K=(l,v,s,kind)=>'<div class="kpi'+(kind?' kpi-click':'')+(kind&&KPI_FILTER===kind?' active':'')+'" '+(kind?'onclick="setKpiFilter(\''+kind+'\')" title="Clic para filtrar la lista"':'')+'><div class="kpi-label">'+l+'</div><div class="kpi-value" style="font-size:inherit">'+v+'</div><div class="kpi-sub">'+esc(s||'')+'</div></div>';
   const kpis=K('Comprometido', dual(acc.ARS.comp,acc.USD.comp),'Suma de OGs · por moneda','comprometido')
     +K('Certificado', dual(acc.ARS.cert,acc.USD.cert),'Avance acumulado','certificado')
-    +K('Liberado a pagar', dual(acc.ARS.lib-acc.ARS.pag, acc.USD.lib-acc.USD.pag),'Aprobado y sin pagar','liberado')
+    +K('Liberado a pagar', dual(acc.ARS.pend, acc.USD.pend),'Aprobado y sin pagar','liberado')
     +K('Pagado', dual(acc.ARS.pag,acc.USD.pag),'Ya abonado por tesorería','pagado')
     +K('Cerrado (sin costo)', dual(acc.ARS.cer,acc.USD.cer),'Cancelado, no se certifica ni paga','cerrado');
 
