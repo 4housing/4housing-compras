@@ -37,10 +37,13 @@ alter table public.compras_proveedores add column if not exists pais text;
 alter table public.compras_proveedores drop constraint if exists compras_proveedores_pais_chk;
 alter table public.compras_proveedores add constraint compras_proveedores_pais_chk check (pais is null or pais in ('UY'));
 
--- 2) Clave de comparación del RUT / CUIT (null si no tiene al menos 11 dígitos)
+-- 2) Clave de comparación del RUT / CUIT (null si no tiene al menos 11 dígitos o es un valor de relleno, como el 11-11111113-8
+--    que Tango usa para proveedores sin CUIT, o todos los dígitos iguales)
 create or replace function public.rut_clave(p text)
 returns text language sql immutable as $$
   select case when length(regexp_replace(coalesce(p,''), '\D', '', 'g')) >= 11
+               and regexp_replace(p, '\D', '', 'g') !~ '^(\d)\1*$'
+               and left(regexp_replace(p, '\D', '', 'g'), 8) <> '11111111'
               then left(regexp_replace(p, '\D', '', 'g'), 11) end
 $$;
 
@@ -166,6 +169,25 @@ grant execute on function public.rut_clave(text) to authenticated;
 -- 5) Migración (sin datos escritos acá: sale de lo que ya está cargado).
 --    Los triggers que copian el RUT hacia el diccionario UY se apagan durante la migración: acá manda el diccionario UY
 --    (sus RUT están validados); el de Compras venía de Tango, truncado o de prueba.
+--    Antes de tocar nada se revisa TODO junto: si algún proveedor de Uruguay tiene el mismo RUT que uno de Compras bajo otro código,
+--    la migración se corta con la lista completa (hay que resolverlos antes: unificar el código).
+do $$
+declare r record; v_msg text := '';
+begin
+  for r in
+    select u.codigo as cod_uy, c.codigo as cod_compras, c.razon
+      from public.adminfin_cuy_proveedores u
+      join public.compras_proveedores c on public.rut_clave(u.rut) = public.rut_clave(c.cuit) and upper(btrim(c.codigo)) <> upper(btrim(u.codigo))
+     order by u.codigo
+  loop
+    v_msg := v_msg || r.cod_uy || ' (Uruguay) = ' || r.cod_compras || ' (Compras: ' || coalesce(r.razon,'') || '); ';
+  end loop;
+  if v_msg <> '' then
+    raise exception 'Hay proveedores repetidos con otro código: %Unificá el código y volvé a correr.', v_msg;
+  end if;
+end $$;
+
+alter table public.compras_proveedores disable trigger compras_prov_uy_antes;
 alter table public.compras_proveedores disable trigger compras_prov_uy_despues;
 --    a) los del diccionario UY que ya están en Compras (mismo código): país Uruguay y RUT del diccionario UY
 update public.compras_proveedores c
@@ -188,6 +210,7 @@ select btrim(u.codigo), u.nombre, u.nombre, coalesce(regexp_replace(u.rut, '\D',
   from public.adminfin_cuy_proveedores u
  where not exists (select 1 from public.compras_proveedores c where upper(btrim(c.codigo)) = upper(btrim(u.codigo)));
 
+alter table public.compras_proveedores enable trigger compras_prov_uy_antes;
 alter table public.compras_proveedores enable trigger compras_prov_uy_despues;
 
 commit;
