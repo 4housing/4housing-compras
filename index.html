@@ -8987,7 +8987,7 @@ function comprasGuia(){
     '<h4>Panel de totales (arriba)</h4>'
     +'<p>Comprometido, Certificado, Liberado a pagar, Pagado y Cerrado (sin costo). Si hacés clic en uno, la lista se filtra a las OG que lo componen.</p>'
     +'<h4>Filtros</h4><ul>'
-    +'<li><b>Buscador</b> y listas <b>Estado</b>, <b>Comprador</b>, <b>Proveedor</b>.</li>'
+    +'<li><b>Buscador</b> y listas <b>Estado</b>, <b>Comprador</b>, <b>Proveedor</b> y <b>Se paga desde</b> (<i>Caja</i> o <i>Santander UY</i>: sirve para ver todas las OG de facturas de Uruguay).</li>'
     +'<li><b>Solo mis OG</b> y <b>Con pendientes</b>.</li>'
     +'<li><b>Pagado sin certificar (n)</b>: OG con pagos pero sin certificación completa.</li>'
     +'<li>Flecha <b>▾</b> en cada columna: filtro por valores de esa columna. <b>Limpiar filtros</b> los saca todos.</li>'
@@ -9278,6 +9278,7 @@ function ogxVal(o,f){
   if(f==='certificador') return o.certificador||'(sin certificador)';
   if(f==='pendiente') return ogTienePendiente(o)?'Con pendientes':'Sin pendientes';
   if(f==='adelanto') return ogAdelantoSinCert(o)>0.01?'Pagado sin certificar':'—';
+  if(f==='pagodesde') return ogPagoUY(o)?'Santander UY':'Caja';
   return '';
 }
 function ogxUnique(f){ const s=new Set(); (mem.ogs||[]).forEach(o=>{ if(f==='clasif'){ (o.items||[]).forEach(it=>{ if(it.centro_costos) s.add(it.centro_costos); }); } else { const v=ogxVal(o,f); if(v) s.add(v); } }); return [...s].sort((a,b)=>String(a).localeCompare(String(b),'es',{numeric:true})); }
@@ -9368,7 +9369,7 @@ async function _renderComprasImpl(){
       +vals.map(v=>'<option value="'+esc(v)+'"'+(v===cur?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select>'; };
   const filtros='<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">'
       +'<input id="ogBusca" type="text" value="'+esc(OG_BUSCA)+'" oninput="setOGBusca(this.value)" placeholder="Buscar N° OG, proveedor, detalle, clasificación…" style="flex:1;min-width:200px;max-width:340px;border:1px solid var(--line-strong);border-radius:8px;padding:7px 10px;font-size:12.5px">'
-      +selCol('estado','Estado')+selCol('comprador','Comprador')+selCol('proveedor','Proveedor')
+      +selCol('estado','Estado')+selCol('comprador','Comprador')+selCol('proveedor','Proveedor')+selCol('pagodesde','Se paga desde')
       +(()=>{ if(!MI_NOMBRE) return '<button class="btn ghost sm" disabled title="Tu usuario no tiene un nombre de comprador asociado en Usuarios autorizados">Solo mis OG</button>';
           const on=_ogMiasOn(); return '<button class="btn sm'+(on?'':' ghost')+'" onclick="toggleOGMias()" title="Mostrar solo las OG donde el comprador sos vos ('+esc(MI_NOMBRE)+')">'+(on?'✓ ':'')+'Solo mis OG</button>'; })()
       +(()=>{ const on=_ogConPendOn(); return '<button class="btn sm'+(on?'':' ghost')+'" onclick="toggleOGConPend()" title="Mostrar solo las OG que todavía tienen algo por certificar o por pagar">'+(on?'✓ ':'')+'Con pendientes</button>'; })()
