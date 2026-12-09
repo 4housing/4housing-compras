@@ -8970,11 +8970,95 @@ let COMPRAS_TAB='ogs';
 let RES_FILTRO={};   // { clasif:[], prov:[], og:[] }
 function setComprasTab(t){ COMPRAS_TAB=t; renderCompras(); }
 window.setComprasTab=setComprasTab;
+/* ===== Instructivo de Compras (texto fijo; mantener al día cuando cambie la pantalla) ===== */
+const CG_CSS='<style>.cguia{padding:12px 18px 16px;font-size:13px;line-height:1.6}.cguia ol,.cguia ul{margin:4px 0 8px;padding-left:22px}.cguia li{margin:3px 0}.cguia h4{margin:12px 0 4px;font-size:13.5px}.cguia .nota{background:#faf9f4;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;font-size:12.5px}.cguia table{border-collapse:collapse;margin:6px 0;font-size:12.5px}.cguia td,.cguia th{border:1px solid var(--line);padding:4px 9px;text-align:left;vertical-align:top}</style>';
+function cgSec(tit,html){ return '<div class="card" style="margin-top:14px"><div class="card-h"><h3>'+tit+'</h3></div><div class="cguia">'+html+'</div></div>'; }
+function comprasGuia(){
+  return CG_CSS
+  +cgSec('Para qué sirve esta pantalla',
+    '<p>Acá se cargan y se siguen las <b>órdenes de gasto (OG)</b> de Compras: qué se compró, a quién, por cuánto, cuánto se certificó, cuánto se liberó a pago y cuánto se pagó. Tiene cuatro solapas: <b>Órdenes de gasto</b>, <b>Resumen</b>, <b>Gráficos</b> e <b>Instructivo</b>.</p>'
+    +'<h4>Circuito de una OG</h4><ol>'
+    +'<li>El <b>comprador</b> crea la OG (<i>Nueva OG</i>).</li>'
+    +'<li>El <b>certificador</b> certifica lo recibido/ejecutado (<i>Certificar</i>), renglón por renglón.</li>'
+    +'<li>El comprador <b>libera a pago</b> los certificados (<i>Liberar a pago</i>).</li>'
+    +'<li><b>Tesorería</b> registra el pago. Si hace falta pagar antes de certificar, el comprador usa <i>Pedir pago adelantado</i>.</li></ol>'
+    +'<div class="nota"><b>Permisos:</b> los botones que no aparecen es porque tu usuario no tiene ese permiso (crear/editar OG, certificar, etc.). Si te falta uno, pedíselo a administración.</div>')
+  +cgSec('1. Solapa «Órdenes de gasto»',
+    '<h4>Panel de totales (arriba)</h4>'
+    +'<p>Comprometido, Certificado, Liberado a pagar, Pagado y Cerrado (sin costo). Si hacés clic en uno, la lista se filtra a las OG que lo componen.</p>'
+    +'<h4>Filtros</h4><ul>'
+    +'<li><b>Buscador</b> y listas <b>Estado</b>, <b>Comprador</b>, <b>Proveedor</b>.</li>'
+    +'<li><b>Solo mis OG</b> y <b>Con pendientes</b>.</li>'
+    +'<li><b>Pagado sin certificar (n)</b>: OG con pagos pero sin certificación completa.</li>'
+    +'<li>Flecha <b>▾</b> en cada columna: filtro por valores de esa columna. <b>Limpiar filtros</b> los saca todos.</li>'
+    +'<li><b>Expandir todas / Contraer todas / Expandir pendientes</b> y <b>Auto-ajustar columnas</b>.</li></ul>'
+    +'<h4>Columnas</h4><p>OG, Comprador, Certificador, Proveedor, Clasificación, SOLP, Detalle, Total, Avance, Estado, Pendiente y Acciones. Estados: <b>Abierta</b>, <b>En certificación</b>, <b>Certificada</b>, <b>Cerrada c/saldo</b> y <b>Anulada</b>. Al expandir una OG se ven sus renglones, certificados y pagos.</p>'
+    +'<h4>Botones de la columna Acciones</h4><table><tr><th>Botón</th><th>Qué hace</th></tr>'
+    +'<tr><td>PDF</td><td>Abre/imprime la orden de compra.</td></tr>'
+    +'<tr><td>$</td><td><b>Pedir pago adelantado</b> a Tesorería (sección 4). No aparece en OG con «Se paga desde: Santander UY».</td></tr>'
+    +'<tr><td>UY</td><td>Solo en OG en US$ con «Se paga desde: Santander UY»: <b>pedir transferencia</b> a Finanzas (ver sección 6).</td></tr>'
+    +'<tr><td>Editar / Ver</td><td>Abre la OG (editable si tenés permiso y no está anulada).</td></tr>'
+    +'<tr><td>Duplicar</td><td>Crea una OG nueva copiando los datos de esta.</td></tr>'
+    +'<tr><td>Anular</td><td>Anula la OG. No se puede anular si ya tiene pagos. Queda en la lista como <b>Anulada</b>.</td></tr></table>'
+    +'<h4>Botones de arriba a la derecha</h4><ul>'
+    +'<li><b>Exportar Excel</b>: baja <code>Seguimiento_OG_&lt;fecha&gt;.xlsx</code> con lo que estás viendo (respeta los filtros).</li>'
+    +'<li><b>Certificar</b> (solo certificadores) y <b>Liberar a pago</b> y <b>Nueva OG</b> (quienes pueden editar OG).</li></ul>')
+  +cgSec('2. Cargar una OG nueva (paso a paso)',
+    '<ol><li>Tocá <b>Nueva OG</b>. El N° se asigna solo.</li>'
+    +'<li>Completá <b>Fecha</b>, <b>Proveedor</b>, <b>Clasificación</b>, <b>Comprador</b> y <b>Certifica la OG</b> (quien va a certificar).</li>'
+    +'<li>Elegí <b>Condición de compra</b>, <b>Moneda</b> y, si es en dólares, el <b>Tipo de cambio</b>. Completá <b>Lugar de pago</b> y <b>Dirección</b> si corresponde.</li>'
+    +'<li><b>Se paga desde</b>: <i>Caja</i> (lo normal) o <i>Santander UY</i> (solo disponible en OG en US$; es para facturas de proveedores de Uruguay, ver sección 6).</li>'
+    +'<li>Si hay anticipo, indicá el <b>% y método de anticipo</b>.</li>'
+    +'<li>Cargá los <b>renglones</b> (artículo, cantidad, precio). Si no hay renglones, completá <b>Monto total</b>. Podés poner una <b>Bonificación de la OG %</b>.</li>'
+    +'<li>Completá lo que aplique: <b>SOLP N°</b>, <b>Compra urgente</b>, <b>COSTEO_NEW</b>, <b>ESTRUCTURA</b>, <b>POSTVENTA</b>, <b>Desvío</b>, <b>Alcance</b> y <b>Observaciones</b>.</li>'
+    +'<li>Guardá.</li></ol>'
+    +'<div class="nota"><b>Importante:</b> el importe de la OG es el <b>neto</b> (sin IVA). El IVA se carga recién cuando se pide el pago de la factura.</div>')
+  +cgSec('3. Certificar y liberar a pago',
+    '<h4>Certificar (certificador)</h4><ol>'
+    +'<li>Tocá <b>Certificar</b> (panel «Certificar OGs») o el botón de certificar dentro de la OG. Un administrador elige primero el certificador.</li>'
+    +'<li>La OG debe tener renglones con artículo. Por cada renglón cargás el <b>% certificado</b> o las <b>unidades</b>.</li>'
+    +'<li>El N° de certificado es automático. Al guardar queda <b>pendiente de liberar</b>.</li></ol>'
+    +'<p>Un certificado no se puede editar si la OG ya tiene pagos.</p>'
+    +'<h4>Liberar a pago (comprador)</h4><ol>'
+    +'<li>Tocá <b>Liberar a pago</b> (panel «Certificados pendientes de liberar»).</li>'
+    +'<li>Liberá cada certificado. Pasa a aprobado/<b>Liberado</b> y Tesorería ya lo puede pagar.</li></ol>'
+    +'<h4>Cerrar saldo</h4><p>Si lo que quedó sin certificar no se va a ejecutar, desde la OG usá el cierre de saldo (por renglón o de toda la OG) e indicá el <b>motivo</b>. El total de la OG no cambia; el saldo queda como «Cerrado (sin costo)» y la OG pasa a <b>Cerrada c/saldo</b>.</p>')
+  +cgSec('4. Pedir pago adelantado ($)',
+    '<p>Sirve cuando hay que pagar <b>antes</b> de certificar. Solo lo puede pedir el comprador de la OG. El botón <b>$</b> no aparece en las OG que se pagan desde Santander UY (esas usan el botón <b>UY</b>, sección 6).</p><ol>'
+    +'<li>En la fila de la OG tocá <b>$</b>.</li>'
+    +'<li>Arriba ves el total, lo liberado, lo pagado y lo pendiente de pago.</li>'
+    +'<li>Por cada renglón cargá el <b>% a pedir</b> (o el <b>monto</b>) y la <b>fecha requerida</b>. Los campos «% para todos los renglones» y «Fecha requerida para todos» completan todo de una vez. Los renglones ya liberados o pagados se pagan por el camino normal.</li>'
+    +'<li>Guardá. Tesorería arma la orden de pago por lo pedido, aunque la OG no esté certificada, y la deja lista para la fecha requerida. La marca <b>Pagada</b> cuando certifiques y liberes.</li>'
+    +'<li>Para ver o cambiar un pedido, tocá de nuevo <b>$</b>; el pedido actual se muestra arriba.</li></ol>')
+  +cgSec('5. Solapas «Resumen» y «Gráficos»',
+    '<h4>Resumen</h4><p>«Resumen por OG»: una línea por OG. Con las flechas <b>▾</b> filtrás por <b>Clasificación por renglón</b>, <b>Proveedor</b>, <b>OG</b>, <b>Comprador</b> y <b>Estado</b>. Los totales muestran <b>Total ARS</b> y <b>Total USD</b>, usando el tipo de cambio de cada OG.</p>'
+    +'<h4>Gráficos</h4><p>«Gráficos por proyecto»: el total de cada proyecto dividido en <b>pagado</b>, <b>por pagar</b> (certificado sin pagar) y <b>sin certificar</b>, en pesos con el tipo de cambio de cada OG. Usa los mismos filtros que Resumen. Se muestran los proyectos principales y el resto se agrupa en «Otros».</p>')
+  +cgSec('6. Facturas de Uruguay: cómo pedir el pago de una FAC de UY',
+    '<p>Para proveedores uruguayos que facturan en US$ y se pagan <b>por transferencia desde la cuenta Santander UY</b> (no por la caja).</p>'
+    +'<h4>Pasos</h4><ol>'
+    +'<li>La OG tiene que estar en <b>dólares</b> y con <b>Se paga desde: Santander UY</b> (se elige al crear/editar la OG). El importe de la OG es el <b>neto</b>.</li>'
+    +'<li>Cuando llegue la factura, en la fila de la OG tocá el botón <b>UY</b>.</li>'
+    +'<li>Se abre «Pedir transferencia (Santander UY)». Completá:'
+    +'<ul><li><b>Factura (CFE) en PDF</b> (obligatorio).</li><li><b>N° de CFE</b> (serie y número) y <b>Fecha de la factura</b> (obligatorios).</li>'
+    +'<li><b>Neto a pedir (US$)</b>: viene sugerido con lo que falta pedir de la OG (neto). Podés cambiarlo si facturan parcial.</li>'
+    +'<li><b>IVA de la factura (US$)</b>: se sugiere 22 % del neto; corregilo si la factura dice otra cosa.</li>'
+    +'<li><b>Total de la factura (US$)</b>: se calcula solo (neto + IVA) y es lo que se transfiere.</li>'
+    +'<li><b>Fecha requerida de pago</b> y <b>Comentario para Finanzas</b> (opcionales).</li></ul></li>'
+    +'<li>Tocá <b>Pedir transferencia</b>.</li></ol>'
+    +'<h4>Qué pasa después</h4><ul>'
+    +'<li>El pedido aparece en <b>Compras ↔ Finanzas → Pagos solicitados</b> (administración y finanzas), y la factura se registra sola en Contabilidad UY.</li>'
+    +'<li>Finanzas hace la transferencia desde Santander UY y marca el pedido como <b>Pagada</b>.</li>'
+    +'<li>En ese momento la OG registra el pago <b>por el neto</b> (sin IVA), medio «Transferencia Santander UY».</li>'
+    +'<li>Si Finanzas devuelve el pedido a «En gestión», ese pago de la OG se anula.</li></ul>'
+    +'<div class="nota"><b>Control:</b> no se puede pedir más neto que el disponible de la OG (se tolera una diferencia de 1 % por redondeos). Si necesitás más, primero modificá la OG. El IVA no puede ser negativo ni mayor al neto.</div>');
+}
+
 function comprasTabs(){
   return '<div class="mtabs" style="margin-bottom:12px">'
     +'<button class="mtab'+(COMPRAS_TAB==='ogs'?' active':'')+'" onclick="setComprasTab(\'ogs\')">Órdenes de gasto</button>'
     +'<button class="mtab'+(COMPRAS_TAB==='resumen'?' active':'')+'" onclick="setComprasTab(\'resumen\')">Resumen</button>'
-    +'<button class="mtab'+(COMPRAS_TAB==='graficos'?' active':'')+'" onclick="setComprasTab(\'graficos\')">Gráficos</button></div>';
+    +'<button class="mtab'+(COMPRAS_TAB==='graficos'?' active':'')+'" onclick="setComprasTab(\'graficos\')">Gráficos</button>'
+    +'<button class="mtab'+(COMPRAS_TAB==='instructivo'?' active':'')+'" onclick="setComprasTab(\'instructivo\')">Instructivo</button></div>';
 }
 /* ---- Filtro tipo Excel del Resumen (clasif por renglón, prov y OG por OG) ---- */
 function resColVal(o,col){
@@ -9256,6 +9340,7 @@ async function _renderComprasImpl(){
   try{ ogsAll = (mem.ogs||[]).slice(); }
   catch(e){ C().innerHTML='<div class="empty" style="color:#b4554e">No se pudo cargar: '+esc(e.message)+'</div>'; return; }
 
+  if(COMPRAS_TAB==='instructivo'){ C().innerHTML=comprasTabs()+comprasGuia(); return; }
   if(COMPRAS_TAB==='resumen'){ C().innerHTML=comprasTabs()+comprasResumenView(ogsAll); _resRefocus(); return; }
   if(COMPRAS_TAB==='graficos'){ C().innerHTML=comprasTabs()+comprasGraficosView(ogsAll); _resRefocus(); resDibujarGrafico(); return; }
 
