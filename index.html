@@ -8821,6 +8821,13 @@ function pagoSinAsiento(p){ return !!p && (p.medio==='Transferencia Santander UY
 function pagoCajaNombre(p){ if(String(p&&p.caja_cod||'')===CTA_SANTANDER_UY_USD.cod) return CTA_SANTANDER_UY_USD.nombre; const c=CAJAS[p&&p.moneda_pago]; return c?c.nombre:((p&&p.moneda_pago)||''); }
 // OG que se paga por transferencia desde la cuenta Santander UY (la gestiona Finanzas; no pasa por la caja de Tesorería)
 function ogPagoUY(og){ return !!og && og.pago_desde==='santander_uy'; }
+// OG de Uruguay con FAC (CFE): la factura se carga con el botón UY y Administración la registra en Contabilidad UY.
+// Las OG que ya se pagaban desde Santander UY cuentan como «con FAC» aunque no tengan el campo uy_fac.
+function ogUyFac(og){ return !!og && (og.uy_fac==='con' || og.pago_desde==='santander_uy'); }
+// Todas las FAC de Uruguay cargadas de la OG (transferencia o efectivo), sin las canceladas
+function ogFacsUY(og){ return (mem.solicitudes_pago||[]).filter(s=>(s.tipo==='transferencia_uy'||s.tipo==='factura_uy') && String(s.og_id)===String(og.id) && s.estado!=='Cancelada'); }
+// Neto de la OG que todavía no tiene FAC cargada (neto de la OG − neto de las FAC ya cargadas)
+function ogFacUYDisponible(og){ return Math.max(0, ogTotal(og)-ogFacsUY(og).reduce((a,s)=>a+Math.max(0,(+s.monto||0)-(+s.iva||0)),0)); }
 // Pedidos de transferencia UY de una OG (los que no están cancelados)
 function ogTransfUY(og){ return (mem.solicitudes_pago||[]).filter(s=>s.tipo==='transferencia_uy' && String(s.og_id)===String(og.id) && s.estado!=='Cancelada'); }
 function ogMonedaPagoCode(og){ return COND_SIN_CAJA.includes(og.condicion) ? null : (og.pago_usd ? 'USD' : 'ARS'); }
@@ -9007,7 +9014,8 @@ function comprasGuia(){
     '<ol><li>Tocá <b>Nueva OG</b>. El N° se asigna solo.</li>'
     +'<li>Completá <b>Fecha</b>, <b>Proveedor</b>, <b>Clasificación</b>, <b>Comprador</b> y <b>Certifica la OG</b> (quien va a certificar).</li>'
     +'<li>Elegí <b>Condición de compra</b>, <b>Moneda</b> y, si es en dólares, el <b>Tipo de cambio</b>. Completá <b>Lugar de pago</b> y <b>Dirección</b> si corresponde.</li>'
-    +'<li><b>Se paga desde</b>: <i>Caja</i> (lo normal) o <i>Santander UY</i> (solo disponible en OG en US$; es para facturas de proveedores de Uruguay, ver sección 6).</li>'
+    +'<li><b>¿Es una compra de Uruguay?</b> (obligatorio al crear la OG): <i>No</i>, <i>Sí, con FAC</i> o <i>Sí, sin FAC</i>. Si es de Uruguay la OG se carga <b>en dólares</b>. «Con FAC»: cuando llegue la factura se carga con el botón <b>UY</b> (sección 6).</li>'
+      +'<li><b>Se paga desde</b>: <i>Caja</i> (lo normal; en una OG de Uruguay es el <b>efectivo</b> de la caja en US$ de Tesorería) o <i>Santander UY</i> (transferencia que pide el comprador a Finanzas; solo OG en US$ de Uruguay con FAC).</li>'
     +'<li>Si hay anticipo, indicá el <b>% y método de anticipo</b>.</li>'
     +'<li>Cargá los <b>renglones</b> (artículo, cantidad, precio). Si no hay renglones, completá <b>Monto total</b>. Podés poner una <b>Bonificación de la OG %</b>.</li>'
     +'<li>Completá lo que aplique: <b>SOLP N°</b>, <b>Compra urgente</b>, <b>COSTEO_NEW</b>, <b>ESTRUCTURA</b>, <b>POSTVENTA</b>, <b>Desvío</b>, <b>Alcance</b> y <b>Observaciones</b>.</li>'
@@ -9033,26 +9041,30 @@ function comprasGuia(){
   +cgSec('5. Solapas «Resumen» y «Gráficos»',
     '<h4>Resumen</h4><p>«Resumen por OG»: una línea por OG. Con las flechas <b>▾</b> filtrás por <b>Clasificación por renglón</b>, <b>Proveedor</b>, <b>OG</b>, <b>Comprador</b> y <b>Estado</b>. Los totales muestran <b>Total ARS</b> y <b>Total USD</b>, usando el tipo de cambio de cada OG.</p>'
     +'<h4>Gráficos</h4><p>«Gráficos por proyecto»: el total de cada proyecto dividido en <b>pagado</b>, <b>por pagar</b> (certificado sin pagar) y <b>sin certificar</b>, en pesos con el tipo de cambio de cada OG. Usa los mismos filtros que Resumen. Se muestran los proyectos principales y el resto se agrupa en «Otros».</p>')
-  +cgSec('6. Facturas de Uruguay: cómo pedir el pago de una FAC de UY',
-    '<p>Para proveedores uruguayos que facturan en US$ y se pagan <b>por transferencia desde la cuenta Santander UY</b> (no por la caja).</p>'
-    +'<h4>Pasos</h4><ol>'
-    +'<li>La OG tiene que estar en <b>dólares</b> y con <b>Se paga desde: Santander UY</b> (se elige al crear/editar la OG). El importe de la OG es el <b>neto</b>.</li>'
+  +cgSec('6. Facturas de Uruguay: cargar la FAC y pedir el pago',
+    '<p>Desde el 01/12/2026, <b>toda factura (CFE) de Uruguay entra por una OG de Compras</b>: así Compras ve el gasto y Administración la registra en Contabilidad UY. La OG se carga siempre <b>en dólares</b>.</p>'
+    +'<h4>Cómo se carga</h4><ol>'
+    +'<li>Al crear la OG, en <b>¿Es una compra de Uruguay?</b> elegí <i>Sí, con FAC</i> (o <i>Sí, sin FAC</i> si no va a tener factura). En <b>Se paga desde</b> elegí <i>Caja</i> (efectivo, con la caja en US$ de Tesorería) o <i>Santander UY</i> (transferencia).</li>'
     +'<li>Cuando llegue la factura, en la fila de la OG tocá el botón <b>UY</b>.</li>'
-    +'<li>Se abre «Pedir transferencia (Santander UY)». Completá:'
-    +'<ul><li><b>Factura (CFE) en PDF</b> (obligatorio).</li><li><b>N° de CFE</b> (serie y número) y <b>Fecha de la factura</b> (obligatorios).</li>'
-    +'<li><b>Neto a pedir (US$)</b>: viene sugerido con lo que falta pedir de la OG (neto). Podés cambiarlo si facturan parcial.</li>'
-    +'<li><b>IVA de la factura (US$)</b>: se sugiere 22 % del neto; corregilo si la factura dice otra cosa.</li>'
-    +'<li><b>Total de la factura (US$)</b>: se calcula solo (neto + IVA) y es lo que se transfiere.</li>'
-    +'<li><b>Fecha requerida de pago</b> y <b>Comentario para Finanzas</b> (opcionales).</li></ul></li>'
-    +'<li>Tocá <b>Pedir transferencia</b>.</li></ol>'
-    +'<h4>Qué pasa después</h4><ul>'
-    +'<li>El pedido aparece en <b>Compras ↔ Finanzas → Pagos solicitados</b> (administración y finanzas), y la factura se registra sola en Contabilidad UY.</li>'
-    +'<li>Finanzas hace la transferencia desde Santander UY y marca el pedido como <b>Pagada</b>.</li>'
-    +'<li>En ese momento la OG registra el pago <b>por el neto</b> (sin IVA), medio «Transferencia Santander UY».</li>'
-    +'<li>Si Finanzas devuelve el pedido a «En gestión», ese pago de la OG se anula.</li></ul>'
-    +'<div class="nota"><b>Control:</b> no se puede pedir más neto que el disponible de la OG (se tolera una diferencia de 1 % por redondeos). Si necesitás más, primero modificá la OG. El IVA no puede ser negativo ni mayor al neto.</div>');
+    +'<li>Completá: <b>Factura (CFE) en PDF</b>, <b>N° de CFE</b> y <b>Fecha de la factura</b> (obligatorios).</li>'
+    +'<li><b>La factura está en</b>: <i>Dólares</i> o <i>Pesos uruguayos</i>.'
+      +'<ul><li><b>En dólares</b>: cargá Neto e IVA. El IVA se sugiere al 22 %; corregilo si la factura dice otro.</li>'
+      +'<li><b>En pesos</b>: cargá Neto e IVA <b>tal como dice el CFE, en pesos</b>, y el <b>TC (pesos uruguayos por US$)</b>. La app muestra el equivalente en US$, que es lo que descuenta de la OG.</li></ul></li>'
+    +'<li>Tocá el botón final: <b>Pedir transferencia</b> (OG con Santander UY) o <b>Enviar FAC a Administración</b> (OG con Caja).</li></ol>'
+    +'<div class="nota"><b>¿Dónde busco el TC?</b> En la página de cotizaciones del BCU: <a href="https://www.bcu.gub.uy/Estadisticas-e-Indicadores/Paginas/Cotizaciones.aspx" target="_blank" rel="noopener">Fuente: BCU ↗</a>. Entrá a «Cotizaciones», elegí la moneda <b>DLS. USA BILLETE</b> (cotizaciones interbancarias) y usá el valor del <b>día hábil anterior a la fecha de la factura</b>: es el mismo que carga Administración en Contabilidad UY. En esa serie Compra y Venta son iguales.</div>'
+    +'<h4>Qué pasa después</h4>'
+    +'<p><b>Con transferencia (Santander UY):</b></p><ul>'
+    +'<li>El pedido aparece en <b>Compras ↔ Finanzas → Pagos solicitados</b> y la factura se registra sola en Contabilidad UY (en $U si el CFE está en pesos).</li>'
+    +'<li>Finanzas hace la transferencia y marca el pedido <b>Pagada</b>: la OG registra el pago <b>por el neto</b> (sin IVA). Si Finanzas lo devuelve a «En gestión», ese pago se anula.</li></ul>'
+    +'<p><b>Con efectivo (Caja):</b></p><ul>'
+    +'<li>No se pide transferencia. La FAC se registra en Contabilidad UY como pendiente (cuenta Efectivo USD).</li>'
+    +'<li>Tesorería paga la OG con la caja en US$ como cualquier OG (por el neto). Cuando el pago alcanza el neto de la FAC, la factura pasa sola a <b>pagada</b> en Contabilidad UY.</li></ul>'
+    +'<h4>Avisos en la lista de OG</h4><ul>'
+    +'<li><span class="badge b-ambar">Uruguay · falta FAC</span>: OG «con FAC» a la que todavía no se cargó la factura.</li>'
+    +'<li><span class="badge b-rojo">⚠ Pagada sin FAC de UY</span>: la OG ya tiene pagos pero no se cargó la FAC. Cargala con el botón <b>UY</b>.</li>'
+    +'<li><span class="badge b-azul">Uruguay · FAC cargada</span>: la FAC ya se mandó a Administración.</li></ul>'
+    +'<div class="nota"><b>Control:</b> no se puede cargar más neto que el disponible de la OG (se tolera 1 % por redondeos). Si necesitás más, primero modificá la OG. El IVA no puede ser negativo ni mayor al neto. El TC que escribís es una estimación para pasar la factura a dólares: el asiento contable sale de los pesos del CFE.</div>');
 }
-
 function comprasTabs(){
   return '<div class="mtabs" style="margin-bottom:12px">'
     +'<button class="mtab'+(COMPRAS_TAB==='ogs'?' active':'')+'" onclick="setComprasTab(\'ogs\')">Órdenes de gasto</button>'
@@ -9404,10 +9416,13 @@ async function _renderComprasImpl(){
         +'<td>'+(ogTienePendiente(o)?'<span class="badge b-ambar">Con pendientes</span>':'<span class="badge b-verde">Sin pendientes</span>')
           +(ogAdelantoSinCert(o)>0.01?'<div style="margin-top:3px"><span class="badge b-ambar" style="white-space:nowrap;background:#fbf1e0;color:#9a6b12" title="Tesorería ya pagó por adelantado: falta certificar y liberar este monto">Pagado sin certificar: '+(ogMonedaCode(o)==='USD'?'US$ ':'$ ')+fmtNum(ogAdelantoSinCert(o),2)+'</span></div>':'')
           +(ogPagoUY(o)?'<div style="margin-top:3px"><span class="badge b-azul" style="white-space:nowrap" title="Se paga por transferencia desde Santander UY (Finanzas)">Santander UY'
-            +(()=>{ const t=ogTransfUY(o); if(!t.length) return ' · sin pedir'; const u=t[0]; return ' · '+esc(u.estado||'Pendiente')+(t.length>1?' (+'+(t.length-1)+')':''); })()+'</span></div>':'')+'</td>'
+            +(()=>{ const t=ogTransfUY(o); if(!t.length) return ' · sin pedir'; const u=t[0]; return ' · '+esc(u.estado||'Pendiente')+(t.length>1?' (+'+(t.length-1)+')':''); })()+'</span></div>':'')
+          +(o.uy_fac==='con'||o.uy_fac==='sin'?'<div style="margin-top:3px">'+(()=>{ if(o.uy_fac==='sin') return '<span class="badge b-gris" style="white-space:nowrap" title="Compra de Uruguay sin factura">Uruguay · sin FAC</span>';
+              const f=ogFacsUY(o); if(f.length) return '<span class="badge b-azul" style="white-space:nowrap" title="La FAC ya se mandó a Administración para registrarla en Contabilidad UY">Uruguay · FAC cargada'+(f.length>1?' ('+f.length+')':'')+'</span>';
+              return ogPagadoMonto(o)>0.01 ? '<span class="badge b-rojo" style="white-space:nowrap" title="La OG ya tiene pagos pero no se cargó la FAC de Uruguay: cargala con el botón UY">⚠ Pagada sin FAC de UY</span>' : '<span class="badge b-ambar" style="white-space:nowrap" title="Falta cargar la FAC con el botón UY">Uruguay · falta FAC</span>'; })()+'</div>':'')+'</td>'
         +'<td><div class="row-actions">'
         +'<button class="iconbtn" title="Emitir OC (PDF)" onclick="exportOG_OC('+o.id+')">'+ICO.pdf+'</button>'
-        +(ogPagoUY(o)&&puedePedirArmado(o)?'<button class="iconbtn" title="Pedir transferencia a Finanzas (Santander UY) con la factura adjunta" onclick="openPedirTransfUY('+o.id+')" style="color:#1f5f8b;border-color:#9cc3dd;font-size:10px;font-weight:700;width:auto;padding:0 6px">UY</button>':'')
+        +(ogUyFac(o)&&puedePedirArmado(o)?'<button class="iconbtn" title="'+(ogPagoUY(o)?'Pedir transferencia a Finanzas (Santander UY) con la factura adjunta':'Cargar la FAC de Uruguay (se manda a Administración para registrarla en Contabilidad UY)')+'" onclick="openPedirTransfUY('+o.id+')" style="color:#1f5f8b;border-color:#9cc3dd;font-size:10px;font-weight:700;width:auto;padding:0 6px">UY</button>':'')
         +(!ogPagoUY(o)&&puedePedirArmado(o)?'<button class="iconbtn" title="'+(+o.pago_pedido_monto>0?'Pago adelantado pedido a Tesorería — ver / cambiar':'Pedir a Tesorería un pago adelantado (aunque no esté certificada)')+'" onclick="openPedirArmado('+o.id+')" style="'+(+o.pago_pedido_monto>0?'color:var(--olive-deep);border-color:var(--olive)':'')+'">$</button>':'')
         +((canEditOG()&&!o.anulada)?'<button class="iconbtn" title="'+(puedeEditarOG(o)?'Ver / editar OG':'Ver OG (solo lectura: no es tuya)')+'" onclick="openOG('+o.id+')">'+ICO.edit+'</button>':'')
         +(puedeCrearOG()?'<button class="iconbtn" title="Duplicar OG (crea una copia abierta, sin certificar ni pagar)" onclick="duplicateOG('+o.id+')">'+ICO.copy+'</button>':'')
@@ -10129,7 +10144,8 @@ function openSolicitudPagoDetalle(id){
     +'<strong>Factura:</strong> '+esc(s.nro_factura||'—')+(s.adjunto_path?' · <a href="#" onclick="verAdjuntoSolicitud('+s.id+');return false">ver adjunto</a>':'')+'<br>'
     +'<strong>OC:</strong> '+esc(nroOCTango(s.oc_numero)||'—')+' &nbsp; <strong>Remito:</strong> '+esc(s.remito_numero||'—')+'<br>'
     +'<strong>Proyecto:</strong> '+esc(s.proyecto_cod||'—')+' &nbsp; <strong>Comprador:</strong> '+esc(s.comprador||'—')+'<br>'
-    +'<strong>Monto:</strong> '+(s.monto?((s.moneda==='USD'?'US$ ':'$ ')+(+s.monto).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2})):'—')+'<br>'
+    +'<strong>Monto:</strong> '+(s.monto?((s.moneda==='USD'?'US$ ':'$ ')+(+s.monto).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2})):'—')
+    +(s.moneda_fac==='UYU'?' <span style="color:var(--muted)">(factura en $U '+(+s.total_fac||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2})+' · TC '+esc(s.tc_uyu||'—')+')</span>':'')+'<br>'
     +'<strong>Estado:</strong> '+esc(s.estado||'Pendiente')
     +(s.leido_en?'<br><strong>Leída por Administración:</strong> '+esc(s.leido_por||'')+' · '+fmtDate(String(s.leido_en).slice(0,10)):'')
     +(s.fecha_pago_estimada?'<br><strong>Fecha estimada de pago:</strong> '+fmtDate(s.fecha_pago_estimada):'')
@@ -10195,54 +10211,93 @@ function ogTransfUYDisponible(o){
 }
 function openPedirTransfUY(ogId){
   const o=ogById(ogId); if(!o) return;
-  if(!puedePedirArmado(o)){ toast('Solo el comprador de esta OG puede pedir la transferencia.'); return; }
-  if(!ogPagoUY(o)){ toast('Esta OG no está marcada "Se paga desde Santander UY".'); return; }
-  if(ogMonedaCode(o)!=='USD'){ toast('Las transferencias por Santander UY son solo para OG en dólares.'); return; }
-  const disp=ogTransfUYDisponible(o), hoy=new Date().toISOString().slice(0,10);
-  const prev=ogTransfUY(o);
+  if(!puedePedirArmado(o)){ toast('Solo el comprador de esta OG puede cargar la FAC o pedir la transferencia.'); return; }
+  if(!ogUyFac(o)){ toast('Esta OG no está marcada como compra de Uruguay con FAC.'); return; }
+  if(ogMonedaCode(o)!=='USD'){ toast('Las OG de Uruguay se cargan en dólares.'); return; }
+  // transf = se paga por transferencia desde Santander UY (pedido a Finanzas); si no, se paga en efectivo con la caja de Tesorería y acá solo se carga la FAC
+  const transf=ogPagoUY(o);
+  const disp=transf?ogTransfUYDisponible(o):ogFacUYDisponible(o), hoy=new Date().toISOString().slice(0,10);
+  const prev=transf?ogTransfUY(o):ogFacsUY(o);
+  window._tuDisp=disp; window._tuTransf=transf;
   const inp='width:100%;box-sizing:border-box';
+  const fmtPrev=s=>'US$ '+fmtNum(Math.max(0,(+s.monto||0)-(+s.iva||0)),2)+(transf?' ('+esc(s.estado||'Pendiente')+')':'');
   const body='<div style="background:#f3f1e8;border-radius:10px;padding:12px;margin-bottom:12px;font-size:12.5px;line-height:1.6">'
     +'<strong>OG '+esc(o.numero)+'</strong> · '+esc(o.proveedor_cod||'')+' '+esc(o.proveedor||'')+(o.clasif_og?' · '+esc(o.clasif_og):'')
-    +'<br>Neto de la OG: US$ '+fmtNum(ogTotal(o),2)+' · Pagado (neto): US$ '+fmtNum(ogPagadoMonto(o),2)+' · <strong>Disponible para pedir (neto): US$ '+fmtNum(disp,2)+'</strong>'
-    +(prev.length?'<br>Pedidos anteriores (neto): '+prev.map(s=>'US$ '+fmtNum(Math.max(0,(+s.monto||0)-(+s.iva||0)),2)+' ('+esc(s.estado||'Pendiente')+')').join(' · '):'')+'</div>'
-    +'<p style="margin:0 0 10px;font-size:12.5px;color:var(--muted);line-height:1.5">Finanzas recibe el pedido en <strong>Compras ↔ Finanzas → Pagos solicitados</strong>, registra la factura en Contabilidad UY y hace la transferencia desde la cuenta <strong>Santander UY USD</strong> por el <strong>total</strong> de la factura. La OG es neta: el pago se registra acá por el <strong>neto</strong> (el IVA se completa en este pedido).</p>'
+    +'<br>Neto de la OG: US$ '+fmtNum(ogTotal(o),2)+(transf?' · Pagado (neto): US$ '+fmtNum(ogPagadoMonto(o),2)+' · <strong>Disponible para pedir (neto): US$ ':' · <strong>Falta cargar con FAC (neto): US$ ')+fmtNum(disp,2)+'</strong>'
+    +(prev.length?'<br>'+(transf?'Pedidos anteriores':'FAC ya cargadas')+' (neto): '+prev.map(fmtPrev).join(' · '):'')+'</div>'
+    +(transf
+      ?'<p style="margin:0 0 10px;font-size:12.5px;color:var(--muted);line-height:1.5">Finanzas recibe el pedido en <strong>Compras ↔ Finanzas → Pagos solicitados</strong>, registra la factura en Contabilidad UY y hace la transferencia desde la cuenta <strong>Santander UY</strong> por el <strong>total</strong> de la factura. La OG es neta: el pago se registra acá por el <strong>neto</strong> (el IVA se completa en este pedido).</p>'
+      :'<p style="margin:0 0 10px;font-size:12.5px;color:var(--muted);line-height:1.5">La FAC se manda a <strong>Administración</strong>, que la registra en <strong>Contabilidad UY</strong> (queda pendiente hasta que Tesorería pague la OG con la caja en US$; ahí pasa sola a pagada). <strong>No se pide transferencia.</strong> El pago lo registra Tesorería como cualquier OG, por el neto.</p>')
     +'<div class="field"><label>Factura (CFE) en PDF *</label><input id="tu_file" type="file" accept=".pdf,image/*"></div>'
     +'<div class="frow c2"><div class="field"><label>N° de CFE (serie y número) *</label><input id="tu_cfe" type="text" placeholder="Ej: A 123456" style="'+inp+'"></div>'
-    +'<div class="field"><label>Fecha de la factura *</label><input id="tu_fecha" type="date" value="'+hoy+'"></div></div>'
-    +'<div class="frow c2"><div class="field"><label>Neto a pedir (US$) *</label><input id="tu_neto" type="number" step="0.01" min="0" value="'+disp.toFixed(2)+'" oninput="tuIvaSug(\'neto\')"><div style="font-size:11px;color:var(--muted);margin-top:3px">Por defecto, el neto disponible de la OG.</div></div>'
-    +'<div class="field"><label>IVA de la factura (US$)</label><input id="tu_iva" type="number" step="0.01" min="0" value="'+(Math.round(disp*22)/100).toFixed(2)+'" oninput="tuIvaSug(\'iva\')"><div style="font-size:11px;color:var(--muted);margin-top:3px">Por defecto 22% del neto; corregilo si la factura dice otro.</div></div></div>'
-    +'<div class="frow c2"><div class="field"><label>Total de la factura (US$) = lo que se transfiere</label><input id="tu_total" type="number" step="0.01" readonly style="background:#f3f1e8" value="'+(Math.round(disp*100)/100+Math.round(disp*22)/100).toFixed(2)+'"></div>'
-    +'<div class="field"><label>Fecha requerida de pago</label><input id="tu_freq" type="date" value="'+hoy+'"></div></div>'
-    +'<div class="frow c2"><div class="field"><label>Comentario para Finanzas</label><input id="tu_com" type="text" placeholder="Opcional"></div></div>'
+    +'<div class="field"><label>Fecha de la factura *</label><input id="tu_fecha" type="date" value="'+hoy+'" onchange="tuIvaSug()"></div></div>'
+    +'<div class="frow c2"><div class="field"><label>La factura está en *</label><select id="tu_mon" onchange="tuMonChanged()"><option value="USD">Dólares (US$)</option><option value="UYU">Pesos uruguayos ($U)</option></select>'
+    +'<div style="font-size:11px;color:var(--muted);margin-top:3px">La OG sigue en US$: si la factura es en pesos, cargá los importes tal como dice el CFE y el TC.</div></div>'
+    +'<div class="field" id="tu_tcwrap" style="display:none"><label>TC: pesos uruguayos por US$ *</label><input id="tu_tc" type="number" step="0.0001" min="0" oninput="tuIvaSug()" placeholder="Ej: 40.1900">'
+    +'<div style="font-size:11px;color:var(--muted);margin-top:3px">BCU, dólar billete (DLS. USA BILLETE) del <b>día hábil anterior a la fecha de la factura</b> · <a href="https://www.bcu.gub.uy/Estadisticas-e-Indicadores/Paginas/Cotizaciones.aspx" target="_blank" rel="noopener">Fuente: BCU ↗</a></div></div></div>'
+    +'<div class="frow c2"><div class="field"><label>Neto a '+(transf?'pedir':'cargar')+' (<span class="tu_sym">US$</span>) *</label><input id="tu_neto" type="number" step="0.01" min="0" value="'+disp.toFixed(2)+'" oninput="tuIvaSug(\'neto\')"><div style="font-size:11px;color:var(--muted);margin-top:3px" id="tu_netoNote">Por defecto, el neto '+(transf?'disponible':'que falta cargar')+' de la OG.</div></div>'
+    +'<div class="field"><label>IVA de la factura (<span class="tu_sym">US$</span>)</label><input id="tu_iva" type="number" step="0.01" min="0" value="'+(Math.round(disp*22)/100).toFixed(2)+'" oninput="tuIvaSug(\'iva\')"><div style="font-size:11px;color:var(--muted);margin-top:3px">Por defecto 22% del neto; corregilo si la factura dice otro.</div></div></div>'
+    +'<div class="frow c2"><div class="field"><label>Total de la factura (<span class="tu_sym">US$</span>)'+(transf?' = lo que se transfiere':'')+'</label><input id="tu_total" type="number" step="0.01" readonly style="background:#f3f1e8" value="'+(Math.round(disp*100)/100+Math.round(disp*22)/100).toFixed(2)+'"></div>'
+    +(transf?'<div class="field"><label>Fecha requerida de pago</label><input id="tu_freq" type="date" value="'+hoy+'"></div>':'<div class="field"></div>')+'</div>'
+    +'<div id="tu_eq" style="display:none;background:#eef4ea;border-radius:8px;padding:8px 12px;margin-bottom:10px;font-size:12.5px"></div>'
+    +'<div class="frow c2"><div class="field"><label>Comentario para '+(transf?'Finanzas':'Administración')+'</label><input id="tu_com" type="text" placeholder="Opcional"></div></div>'
     +'<div id="tuMsg" style="font-size:12px;color:#b3261e;min-height:16px"></div>';
-  openModal('Pedir transferencia (Santander UY) · OG '+esc(o.numero), body,
-    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="tu_btn" onclick="guardarTransfUY('+o.id+')">Pedir transferencia</button>', 'wide');
+  openModal((transf?'Pedir transferencia (Santander UY)':'Cargar FAC de Uruguay')+' · OG '+esc(o.numero), body,
+    '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="tu_btn" onclick="guardarTransfUY('+o.id+')">'+(transf?'Pedir transferencia':'Enviar FAC a Administración')+'</button>', 'wide');
 }
-// Neto → sugiere el IVA (22%) y suma el total; si se corrige el IVA, solo recalcula el total (neto + IVA)
+// Importes tal como dice el CFE (en su moneda) → equivalente en US$ de la OG
+function tuValores(){
+  const g=id=>document.getElementById(id), mon=(g('tu_mon')||{}).value||'USD';
+  const neto=Math.round((+(g('tu_neto')||{}).value||0)*100)/100, iva=Math.round((+(g('tu_iva')||{}).value||0)*100)/100, tc=+(g('tu_tc')||{}).value||0;
+  const total=Math.round((neto+iva)*100)/100;
+  if(mon==='UYU'){ const nU=tc>0?Math.round(neto/tc*100)/100:0, iU=tc>0?Math.round(iva/tc*100)/100:0; return { mon, neto, iva, total, tc, netoUsd:nU, ivaUsd:iU, totalUsd:Math.round((nU+iU)*100)/100 }; }
+  return { mon, neto, iva, total, tc:0, netoUsd:neto, ivaUsd:iva, totalUsd:total };
+}
+// Neto → sugiere el IVA (22%) y suma el total; si se corrige el IVA, solo recalcula el total (neto + IVA). Si la factura es en $U, muestra el equivalente en US$.
 function tuIvaSug(que){
   const g=id=>document.getElementById(id), n=+(g('tu_neto')||{}).value||0;
   if(que==='neto' && g('tu_iva')) g('tu_iva').value=(Math.round(n*22)/100).toFixed(2);
   const i=+(g('tu_iva')||{}).value||0; if(g('tu_total')) g('tu_total').value=(Math.round(n*100)/100+Math.round(i*100)/100).toFixed(2);
+  const v=tuValores(), eq=g('tu_eq'); if(!eq) return;
+  if(v.mon==='UYU'){
+    eq.style.display='block';
+    eq.innerHTML=v.tc>0?'Equivalente en la OG (US$): neto <b>'+fmtNum(v.netoUsd,2)+'</b> + IVA <b>'+fmtNum(v.ivaUsd,2)+'</b> = <b>US$ '+fmtNum(v.totalUsd,2)+'</b> (a TC '+v.tc+'). La factura se registra en pesos, con los importes del CFE.':'Poné el TC para ver el equivalente en US$.';
+  } else eq.style.display='none';
+}
+// Cambia la moneda de la factura: etiquetas, TC y valores por defecto
+function tuMonChanged(){
+  const g=id=>document.getElementById(id), uyu=((g('tu_mon')||{}).value==='UYU');
+  document.querySelectorAll('.tu_sym').forEach(e=>{ e.textContent=uyu?'$U':'US$'; });
+  if(g('tu_tcwrap')) g('tu_tcwrap').style.display=uyu?'':'none';
+  if(g('tu_netoNote')) g('tu_netoNote').textContent=uyu?'Importes en pesos, como dice el CFE.':('Por defecto, el neto '+(window._tuTransf?'disponible':'que falta cargar')+' de la OG.');
+  const d=window._tuDisp||0;
+  if(g('tu_neto')) g('tu_neto').value=uyu?'':d.toFixed(2);
+  if(g('tu_iva')) g('tu_iva').value=uyu?'':(Math.round(d*22)/100).toFixed(2);
+  tuIvaSug();
 }
 async function guardarTransfUY(ogId){
   const o=ogById(ogId); if(!o || !puedePedirArmado(o)) return;
+  const transf=ogPagoUY(o);
   const msg=document.getElementById('tuMsg'), btn=document.getElementById('tu_btn');
   const f=((document.getElementById('tu_file')||{}).files||[])[0];
   const cfe=(document.getElementById('tu_cfe').value||'').trim(), ffac=document.getElementById('tu_fecha').value;
-  const neto=Math.round((+document.getElementById('tu_neto').value||0)*100)/100, iva=Math.round((+document.getElementById('tu_iva').value||0)*100)/100, total=Math.round((neto+iva)*100)/100;
-  const freq=document.getElementById('tu_freq').value||null, com=(document.getElementById('tu_com').value||'').trim();
-  const disp=ogTransfUYDisponible(o);
+  const v=tuValores();
+  const freq=transf?(document.getElementById('tu_freq').value||null):null, com=(document.getElementById('tu_com').value||'').trim();
+  const disp=transf?ogTransfUYDisponible(o):ogFacUYDisponible(o);
   if(!f){ msg.textContent='Adjuntá la factura (CFE).'; return; }
   if(!cfe){ msg.textContent='Poné el N° de CFE.'; return; }
   if(!ffac){ msg.textContent='Poné la fecha de la factura.'; return; }
-  if(neto<=0){ msg.textContent='El neto tiene que ser mayor a 0.'; return; }
-  if(neto>disp+ogTotal(o)*0.01+0.01){ msg.textContent='El neto supera lo disponible para pedir de la OG (US$ '+fmtNum(disp,2)+' neto).'; return; }
-  if(iva<0 || iva>neto){ msg.textContent='El IVA no puede ser negativo ni mayor que el neto.'; return; }
+  if(v.mon==='UYU' && !(v.tc>0)){ msg.textContent='Poné el TC (pesos uruguayos por US$) para pasar la factura a dólares.'; return; }
+  if(v.neto<=0){ msg.textContent='El neto tiene que ser mayor a 0.'; return; }
+  if(v.netoUsd>disp+ogTotal(o)*0.01+0.01){ msg.textContent='El neto ('+(v.mon==='UYU'?'US$ '+fmtNum(v.netoUsd,2)+' al TC cargado':'US$ '+fmtNum(v.netoUsd,2))+') supera lo disponible de la OG (US$ '+fmtNum(disp,2)+' neto).'; return; }
+  if(v.iva<0 || v.iva>v.neto){ msg.textContent='El IVA no puede ser negativo ni mayor que el neto.'; return; }
   const ahora=new Date().toISOString(), autor=(AUTH_USER&&AUTH_USER.email)||MI_NOMBRE||'';
   const prov=(DIC.proveedores||[]).find(p=>p.codigo===o.proveedor_cod)||{};
-  const row={ tipo:'transferencia_uy', og_id:o.id, proveedor_cod:o.proveedor_cod||'', proveedor:o.proveedor||prov.razon||'', comprador:o.comprador||'',
-    proyecto_cod:o.clasif_og||'', nro_factura:cfe, monto:total, moneda:'USD', fac_fecha:ffac, iva, fecha_requerida:freq, rut_emisor:prov.cuit||null,
-    estado:'Pendiente', historial:[{fecha:ahora, autor, texto:com||'Pedido de transferencia por Santander UY (OG '+o.numero+')'}], creado_en:ahora, creado_por:autor };
+  const textoHist=(transf?'Pedido de transferencia por Santander UY':'FAC de Uruguay cargada (se paga en efectivo con la caja de Tesorería)')+' (OG '+o.numero+')'+(v.mon==='UYU'?' · factura en $U '+fmtNum(v.total,2)+' al TC '+v.tc+' = US$ '+fmtNum(v.totalUsd,2):'');
+  const row={ tipo:transf?'transferencia_uy':'factura_uy', og_id:o.id, proveedor_cod:o.proveedor_cod||'', proveedor:o.proveedor||prov.razon||'', comprador:o.comprador||'',
+    proyecto_cod:o.clasif_og||'', nro_factura:cfe, monto:v.totalUsd, moneda:'USD', fac_fecha:ffac, iva:v.ivaUsd, fecha_requerida:freq, rut_emisor:prov.cuit||null,
+    moneda_fac:v.mon, total_fac:v.total, iva_fac:v.iva, tc_uyu:v.mon==='UYU'?v.tc:null,
+    estado:transf?'Pendiente':SOLPAGO_FAC_CARGADA, historial:[{fecha:ahora, autor, texto:com||textoHist}], creado_en:ahora, creado_por:autor };
   try{
     if(btn) btn.disabled=true; msg.style.color='var(--muted)'; msg.textContent='Subiendo la factura…';
     const path='uy/'+o.id+'/'+Date.now()+'_'+f.name.replace(/[^a-zA-Z0-9._-]/g,'_');
@@ -10250,14 +10305,14 @@ async function guardarTransfUY(ogId){
     row.adjunto_path=path; row.adjunto_nombre=f.name;
     if(DEMO_MODE){ row.id=Math.max(0,...(mem.solicitudes_pago||[]).map(s=>+s.id||0))+1; mem.solicitudes_pago=mem.solicitudes_pago||[]; mem.solicitudes_pago.unshift(row); }
     else{ await sbFetch('/compras_solicitudes_pago',{method:'POST',body:JSON.stringify(row)}); await reloadDB(); }
-    closeModal(); toast('Transferencia pedida a Finanzas (Pagos solicitados)'); renderComprasKeepScroll();
+    closeModal(); toast(transf?'Transferencia pedida a Finanzas (Pagos solicitados)':'FAC enviada a Administración (se registra en Contabilidad UY)'); renderComprasKeepScroll();
   }catch(e){
     if(btn) btn.disabled=false; msg.style.color='#b3261e';
     const m=String(e&&e.message||e);
-    msg.textContent=/tipo|og_id|fac_fecha|fecha_requerida|column/i.test(m)?'Falta correr sql/2026-11_transferencias_uy.sql en Supabase. ('+m+')':'Error: '+m;
+    msg.textContent=/tipo|og_id|fac_fecha|fecha_requerida|moneda_fac|total_fac|iva_fac|tc_uyu|column/i.test(m)?'Falta correr sql/2026-12_og_uruguay_fac.sql en Supabase. ('+m+')':'Error: '+m;
   }
 }
-window.openPedirTransfUY=openPedirTransfUY; window.tuIvaSug=tuIvaSug; window.guardarTransfUY=guardarTransfUY;
+window.openPedirTransfUY=openPedirTransfUY; window.tuIvaSug=tuIvaSug; window.tuMonChanged=tuMonChanged; window.guardarTransfUY=guardarTransfUY;
 async function verAdjuntoSolicitud(id){
   const s=(mem.solicitudes_pago||[]).find(x=>String(x.id)===String(id)); if(!s || !s.adjunto_path) return;
   try{
@@ -13066,9 +13121,14 @@ function openOG(id){
     +'<div class="field"><label>Moneda</label><select id="og_moneda"'+disSel+'>'+monOpts+'</select><div style="font-size:11px;color:var(--muted);margin-top:4px">Moneda en la que se pactó/ajusta el precio. No define en qué moneda se paga.</div></div></div>'
     +'<div class="frow c2" id="og_lugarPagoWrap" style="display:'+(pagoUsdShow?'grid':'none')+'"><div class="field"><label>Lugar de pago</label><select id="og_lugar_pago">'+lugarOpts+'</select></div>'
     +'<div class="field"><label>Dirección (si elegiste "Otra")</label><input id="og_lugar_pago_txt" type="text" value="'+esc(cur.lugar_pago_txt||'')+'" placeholder="Escribí la ubicación…"></div></div>'
+    +'<div class="field"><label>¿Es una compra de Uruguay?'+(!o?' *':'')+'</label><select id="og_uy_fac"><option value="">— Elegí —</option>'
+      +'<option value="no"'+(cur.uy_fac==='no'?' selected':'')+'>No</option>'
+      +'<option value="con"'+((cur.uy_fac==='con'||(!cur.uy_fac&&cur.pago_desde==='santander_uy'))?' selected':'')+'>Sí, con FAC (factura CFE)</option>'
+      +'<option value="sin"'+(cur.uy_fac==='sin'?' selected':'')+'>Sí, sin FAC</option></select>'
+      +'<div style="font-size:11px;color:var(--muted);margin-top:4px">Si es de Uruguay, la OG se carga en dólares. «Con FAC»: cuando llegue la factura se carga con el botón <b>UY</b> de la OG y Administración la registra en Contabilidad UY (se pague en efectivo o por transferencia).</div></div>'
     +'<div class="field"><label>Se paga desde</label><select id="og_pago_desde"><option value="">Caja (Tesorería registra el pago)</option>'
       +'<option value="santander_uy"'+(cur.pago_desde==='santander_uy'?' selected':'')+'>Santander UY — transferencia de Finanzas (solo OG en US$)</option></select>'
-      +'<div style="font-size:11px;color:var(--muted);margin-top:4px">Santander UY: el comprador pide la transferencia a Finanzas con la factura (CFE) adjunta; no pasa por la caja ni por los asientos de Compras (el asiento lo hace Contabilidad UY).</div></div>'
+      +'<div style="font-size:11px;color:var(--muted);margin-top:4px">Santander UY: el comprador pide la transferencia a Finanzas con la factura (CFE) adjunta; no pasa por la caja ni por los asientos de Compras (el asiento lo hace Contabilidad UY). Caja: se paga en efectivo con la caja en US$ de Tesorería, como cualquier OG.</div></div>'
     +'<div class="field"><label>Tipo de cambio (pesos por USD)</label><input id="og_tc" type="number" step="0.01" value="'+esc(cur.tc_pesos!=null?cur.tc_pesos:(usdProm(tcDiaAnterior(cur.fecha||hoy))!=null?usdProm(tcDiaAnterior(cur.fecha||hoy)):(usdProm({compra:USD_COMPRA,venta:USD_VENTA})||'')))+'"'+dis+'><div id="og_tcNote" style="font-size:11px;color:var(--muted);margin-top:4px">'+ogTcNoteInner(cur.fecha||hoy)+'</div></div>'
     +'<div id="ogAnticipoBox" style="display:'+(antShow?'block':'none')+'"><div class="frow c2"><div class="field"><label>% de anticipo</label><input id="og_antpct" type="number" min="0" max="100" value="'+esc(cur.anticipo_pct!=null?cur.anticipo_pct:'')+'"'+dis+'></div>'
     +'<div class="field"><label>Método de anticipo</label><select id="og_antmet"'+disSel+'>'+metOpts+'</select></div></div></div>'
@@ -13473,6 +13533,12 @@ async function saveOG(id){
     const pd=(document.getElementById('og_pago_desde')||{}).value||'';
     const ogPrev=isNew?null:ogById(id);
     if(pd==='santander_uy' && obj.moneda!=='Extranjera'){ alert('"Se paga desde Santander UY" es solo para OG en dólares (Moneda: Extranjera).'); return; }
+    // ¿Compra de Uruguay? (no / con FAC / sin FAC). Obligatorio al crear la OG.
+    const uf=(document.getElementById('og_uy_fac')||{}).value||'';
+    if(isNew && !uf){ alert('Indicá si es una compra de Uruguay (No / Sí, con FAC / Sí, sin FAC).'); return; }
+    if((uf==='con'||uf==='sin') && obj.moneda!=='Extranjera'){ alert('Las OG de Uruguay se cargan en dólares (Moneda: Extranjera).'); return; }
+    if(pd==='santander_uy' && uf!=='con'){ alert('"Se paga desde Santander UY" solo corresponde a una OG de Uruguay con FAC.'); return; }
+    if(uf || (ogPrev && ogPrev.uy_fac)) obj.uy_fac = uf || null;
     if(pd || (ogPrev && ogPrev.pago_desde)) obj.pago_desde = pd || null;
   }
   // Una OG nueva no puede cargarse contra la obra de un proyecto Cerrado en Gestión de Proyectos
