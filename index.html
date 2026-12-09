@@ -10103,7 +10103,8 @@ window.agregarComentarioSolicitud=agregarComentarioSolicitud;
    Contabilidad UY y el pago; el pago de la OG en Compras se registra solo (costo del proyecto). Solo US$. */
 // Lo que todavía se puede pedir: total de la OG menos lo pagado y lo ya pedido (pedidos activos que todavía no son pago)
 function ogTransfUYDisponible(o){
-  const pedido=ogTransfUY(o).filter(s=>!s.compras_pago_id).reduce((a,s)=>a+(+s.monto||0),0);
+  // la OG es neta de IVA: lo pedido y todavía sin pago se descuenta por su neto (monto total del pedido − IVA)
+  const pedido=ogTransfUY(o).filter(s=>!s.compras_pago_id).reduce((a,s)=>a+Math.max(0,(+s.monto||0)-(+s.iva||0)),0);
   return Math.max(0, ogTotal(o)-ogPagadoMonto(o)-pedido);
 }
 function openPedirTransfUY(ogId){
@@ -10116,35 +10117,41 @@ function openPedirTransfUY(ogId){
   const inp='width:100%;box-sizing:border-box';
   const body='<div style="background:#f3f1e8;border-radius:10px;padding:12px;margin-bottom:12px;font-size:12.5px;line-height:1.6">'
     +'<strong>OG '+esc(o.numero)+'</strong> · '+esc(o.proveedor_cod||'')+' '+esc(o.proveedor||'')+(o.clasif_og?' · '+esc(o.clasif_og):'')
-    +'<br>Total: US$ '+fmtNum(ogTotal(o),2)+' · Pagado: US$ '+fmtNum(ogPagadoMonto(o),2)+' · <strong>Disponible para pedir: US$ '+fmtNum(disp,2)+'</strong>'
-    +(prev.length?'<br>Pedidos anteriores: '+prev.map(s=>'US$ '+fmtNum(s.monto,2)+' ('+esc(s.estado||'Pendiente')+')').join(' · '):'')+'</div>'
-    +'<p style="margin:0 0 10px;font-size:12.5px;color:var(--muted);line-height:1.5">Finanzas recibe el pedido en <strong>Compras ↔ Finanzas → Pagos solicitados</strong>, registra la factura en Contabilidad UY y hace la transferencia desde la cuenta <strong>Santander UY USD</strong>. Cuando la registra, la OG queda pagada acá.</p>'
+    +'<br>Neto de la OG: US$ '+fmtNum(ogTotal(o),2)+' · Pagado (neto): US$ '+fmtNum(ogPagadoMonto(o),2)+' · <strong>Disponible para pedir (neto): US$ '+fmtNum(disp,2)+'</strong>'
+    +(prev.length?'<br>Pedidos anteriores (neto): '+prev.map(s=>'US$ '+fmtNum(Math.max(0,(+s.monto||0)-(+s.iva||0)),2)+' ('+esc(s.estado||'Pendiente')+')').join(' · '):'')+'</div>'
+    +'<p style="margin:0 0 10px;font-size:12.5px;color:var(--muted);line-height:1.5">Finanzas recibe el pedido en <strong>Compras ↔ Finanzas → Pagos solicitados</strong>, registra la factura en Contabilidad UY y hace la transferencia desde la cuenta <strong>Santander UY USD</strong> por el <strong>total</strong> de la factura. La OG es neta: el pago se registra acá por el <strong>neto</strong> (el IVA se completa en este pedido).</p>'
     +'<div class="field"><label>Factura (CFE) en PDF *</label><input id="tu_file" type="file" accept=".pdf,image/*"></div>'
     +'<div class="frow c2"><div class="field"><label>N° de CFE (serie y número) *</label><input id="tu_cfe" type="text" placeholder="Ej: A 123456" style="'+inp+'"></div>'
     +'<div class="field"><label>Fecha de la factura *</label><input id="tu_fecha" type="date" value="'+hoy+'"></div></div>'
-    +'<div class="frow c2"><div class="field"><label>Total de la factura (US$) *</label><input id="tu_total" type="number" step="0.01" min="0" value="'+disp.toFixed(2)+'" oninput="tuIvaSug()"></div>'
-    +'<div class="field"><label>IVA incluido (US$)</label><input id="tu_iva" type="number" step="0.01" min="0" value="'+(disp*22/122).toFixed(2)+'"><div style="font-size:11px;color:var(--muted);margin-top:3px">Por defecto 22% incluido en el total; corregilo si la factura dice otro.</div></div></div>'
-    +'<div class="frow c2"><div class="field"><label>Fecha requerida de pago</label><input id="tu_freq" type="date" value="'+hoy+'"></div>'
-    +'<div class="field"><label>Comentario para Finanzas</label><input id="tu_com" type="text" placeholder="Opcional"></div></div>'
+    +'<div class="frow c2"><div class="field"><label>Neto a pedir (US$) *</label><input id="tu_neto" type="number" step="0.01" min="0" value="'+disp.toFixed(2)+'" oninput="tuIvaSug(\'neto\')"><div style="font-size:11px;color:var(--muted);margin-top:3px">Por defecto, el neto disponible de la OG.</div></div>'
+    +'<div class="field"><label>IVA de la factura (US$)</label><input id="tu_iva" type="number" step="0.01" min="0" value="'+(Math.round(disp*22)/100).toFixed(2)+'" oninput="tuIvaSug(\'iva\')"><div style="font-size:11px;color:var(--muted);margin-top:3px">Por defecto 22% del neto; corregilo si la factura dice otro.</div></div></div>'
+    +'<div class="frow c2"><div class="field"><label>Total de la factura (US$) = lo que se transfiere</label><input id="tu_total" type="number" step="0.01" readonly style="background:#f3f1e8" value="'+(Math.round(disp*100)/100+Math.round(disp*22)/100).toFixed(2)+'"></div>'
+    +'<div class="field"><label>Fecha requerida de pago</label><input id="tu_freq" type="date" value="'+hoy+'"></div></div>'
+    +'<div class="frow c2"><div class="field"><label>Comentario para Finanzas</label><input id="tu_com" type="text" placeholder="Opcional"></div></div>'
     +'<div id="tuMsg" style="font-size:12px;color:#b3261e;min-height:16px"></div>';
   openModal('Pedir transferencia (Santander UY) · OG '+esc(o.numero), body,
     '<button class="btn ghost" onclick="closeModal()">Cancelar</button><button class="btn" id="tu_btn" onclick="guardarTransfUY('+o.id+')">Pedir transferencia</button>', 'wide');
 }
-function tuIvaSug(){ const t=+(document.getElementById('tu_total')||{}).value||0, i=document.getElementById('tu_iva'); if(i) i.value=(t*22/122).toFixed(2); }
+// Neto → sugiere el IVA (22%) y suma el total; si se corrige el IVA, solo recalcula el total (neto + IVA)
+function tuIvaSug(que){
+  const g=id=>document.getElementById(id), n=+(g('tu_neto')||{}).value||0;
+  if(que==='neto' && g('tu_iva')) g('tu_iva').value=(Math.round(n*22)/100).toFixed(2);
+  const i=+(g('tu_iva')||{}).value||0; if(g('tu_total')) g('tu_total').value=(Math.round(n*100)/100+Math.round(i*100)/100).toFixed(2);
+}
 async function guardarTransfUY(ogId){
   const o=ogById(ogId); if(!o || !puedePedirArmado(o)) return;
   const msg=document.getElementById('tuMsg'), btn=document.getElementById('tu_btn');
   const f=((document.getElementById('tu_file')||{}).files||[])[0];
   const cfe=(document.getElementById('tu_cfe').value||'').trim(), ffac=document.getElementById('tu_fecha').value;
-  const total=Math.round((+document.getElementById('tu_total').value||0)*100)/100, iva=Math.round((+document.getElementById('tu_iva').value||0)*100)/100;
+  const neto=Math.round((+document.getElementById('tu_neto').value||0)*100)/100, iva=Math.round((+document.getElementById('tu_iva').value||0)*100)/100, total=Math.round((neto+iva)*100)/100;
   const freq=document.getElementById('tu_freq').value||null, com=(document.getElementById('tu_com').value||'').trim();
   const disp=ogTransfUYDisponible(o);
   if(!f){ msg.textContent='Adjuntá la factura (CFE).'; return; }
   if(!cfe){ msg.textContent='Poné el N° de CFE.'; return; }
   if(!ffac){ msg.textContent='Poné la fecha de la factura.'; return; }
-  if(total<=0){ msg.textContent='El total tiene que ser mayor a 0.'; return; }
-  if(total>disp+ogTotal(o)*0.01+0.01){ msg.textContent='Supera lo disponible para pedir de la OG (US$ '+fmtNum(disp,2)+').'; return; }
-  if(iva<0 || iva>=total){ msg.textContent='El IVA tiene que ser menor que el total.'; return; }
+  if(neto<=0){ msg.textContent='El neto tiene que ser mayor a 0.'; return; }
+  if(neto>disp+ogTotal(o)*0.01+0.01){ msg.textContent='El neto supera lo disponible para pedir de la OG (US$ '+fmtNum(disp,2)+' neto).'; return; }
+  if(iva<0 || iva>neto){ msg.textContent='El IVA no puede ser negativo ni mayor que el neto.'; return; }
   const ahora=new Date().toISOString(), autor=(AUTH_USER&&AUTH_USER.email)||MI_NOMBRE||'';
   const prov=(DIC.proveedores||[]).find(p=>p.codigo===o.proveedor_cod)||{};
   const row={ tipo:'transferencia_uy', og_id:o.id, proveedor_cod:o.proveedor_cod||'', proveedor:o.proveedor||prov.razon||'', comprador:o.comprador||'',
