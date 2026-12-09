@@ -9062,7 +9062,8 @@ function comprasGuia(){
     +'<h4>Avisos en la lista de OG</h4><ul>'
     +'<li><span class="badge b-ambar">Uruguay · falta FAC</span>: OG «con FAC» a la que todavía no se cargó la factura.</li>'
     +'<li><span class="badge b-rojo">⚠ Pagada sin FAC de UY</span>: la OG ya tiene pagos pero no se cargó la FAC. Cargala con el botón <b>UY</b>.</li>'
-    +'<li><span class="badge b-azul">Uruguay · FAC cargada</span>: la FAC ya se mandó a Administración.</li></ul>'
+    +'<li><span class="badge b-azul">Uruguay · FAC cargada</span>: la FAC ya se mandó a Administración.</li>'
+    +'<li><span class="badge b-verde">✓ Registrada en Contab. UY</span>: Administración/Finanzas <b>ya registró</b> la factura en Contabilidad UY (al pasar el mouse ves el N° de comprobante). Si la OG tiene más de una FAC, muestra cuántas ya están registradas («1 de 2»). Si no aparece, todavía no la registraron: lo hace la app de Finanzas cuando una persona con permiso abre «Pagos solicitados», así que puede tardar. No depende del estado del pedido (Pendiente / En gestión / Pagada).</li></ul>'
     +'<div class="nota"><b>Control:</b> no se puede cargar más neto que el disponible de la OG (se tolera 1 % por redondeos). Si necesitás más, primero modificá la OG. El IVA no puede ser negativo ni mayor al neto. El TC que escribís es una estimación para pasar la factura a dólares: el asiento contable sale de los pesos del CFE.</div>');
 }
 function comprasTabs(){
@@ -9419,7 +9420,11 @@ async function _renderComprasImpl(){
             +(()=>{ const t=ogTransfUY(o); if(!t.length) return ' · sin pedir'; const u=t[0]; return ' · '+esc(u.estado||'Pendiente')+(t.length>1?' (+'+(t.length-1)+')':''); })()+'</span></div>':'')
           +(o.uy_fac==='con'||o.uy_fac==='sin'?'<div style="margin-top:3px">'+(()=>{ if(o.uy_fac==='sin') return '<span class="badge b-gris" style="white-space:nowrap" title="Compra de Uruguay sin factura">Uruguay · sin FAC</span>';
               const f=ogFacsUY(o); if(f.length) return '<span class="badge b-azul" style="white-space:nowrap" title="La FAC ya se mandó a Administración para registrarla en Contabilidad UY">Uruguay · FAC cargada'+(f.length>1?' ('+f.length+')':'')+'</span>';
-              return ogPagadoMonto(o)>0.01 ? '<span class="badge b-rojo" style="white-space:nowrap" title="La OG ya tiene pagos pero no se cargó la FAC de Uruguay: cargala con el botón UY">⚠ Pagada sin FAC de UY</span>' : '<span class="badge b-ambar" style="white-space:nowrap" title="Falta cargar la FAC con el botón UY">Uruguay · falta FAC</span>'; })()+'</div>':'')+'</td>'
+              return ogPagadoMonto(o)>0.01 ? '<span class="badge b-rojo" style="white-space:nowrap" title="La OG ya tiene pagos pero no se cargó la FAC de Uruguay: cargala con el botón UY">⚠ Pagada sin FAC de UY</span>' : '<span class="badge b-ambar" style="white-space:nowrap" title="Falta cargar la FAC con el botón UY">Uruguay · falta FAC</span>'; })()+'</div>':'')
+          // Tilde: Administración/Finanzas ya registró la FAC en Contabilidad UY (compras_solicitudes_pago.cuy_comprobante_id, lo completa la app de Finanzas)
+          +(()=>{ const f=ogFacsUY(o); const reg=f.filter(s=>s.cuy_comprobante_id); if(!reg.length) return '';
+              const ids=reg.map(s=>s.cuy_comprobante_id).join(', ');
+              return '<div style="margin-top:3px"><span class="badge b-verde" style="white-space:nowrap" title="Finanzas ya registró la factura en Contabilidad UY (comprobante '+esc(ids)+')">✓ Registrada en Contab. UY'+(f.length>1?' ('+reg.length+' de '+f.length+')':'')+'</span></div>'; })()+'</td>'
         +'<td><div class="row-actions">'
         +'<button class="iconbtn" title="Emitir OC (PDF)" onclick="exportOG_OC('+o.id+')">'+ICO.pdf+'</button>'
         +(ogUyFac(o)&&puedePedirArmado(o)?'<button class="iconbtn" title="'+(ogPagoUY(o)?'Pedir transferencia a Finanzas (Santander UY) con la factura adjunta':'Cargar la FAC de Uruguay (se manda a Administración para registrarla en Contabilidad UY)')+'" onclick="openPedirTransfUY('+o.id+')" style="color:#1f5f8b;border-color:#9cc3dd;font-size:10px;font-weight:700;width:auto;padding:0 6px">UY</button>':'')
