@@ -9060,6 +9060,10 @@ function comprasGuia(){
     +'<p><b>Con efectivo (Caja):</b></p><ul>'
     +'<li>No se pide transferencia. La FAC se registra en Contabilidad UY como pendiente (cuenta Efectivo USD).</li>'
     +'<li>Tesorería paga la OG con la caja en US$ como cualquier OG (por el neto). Cuando el pago alcanza el neto de la FAC, la factura pasa sola a <b>pagada</b> en Contabilidad UY.</li></ul>'
+    +'<h4>Proveedores de Uruguay</h4><ul>'
+    +'<li>Se cargan en <b>Diccionarios → Proveedores → Nuevo proveedor</b> eligiendo <b>País: Uruguay</b>. Aparecen con la etiqueta <b>Uruguay</b> y se crean solos en el diccionario de Contabilidad UY (y al revés: los que da de alta Administración aparecen acá).</li>'
+    +'<li>El <b>código y el RUT</b> se comparten: si se corrige el RUT de un lado, se corrige del otro. El RUT de Uruguay lleva 12 dígitos.</li>'
+    +'<li><b>No se permiten duplicados</b>: si el código o el RUT ya existen (en Compras o en Uruguay), la app avisa cuál es y no deja crearlo. «Sincronizar con Tango» no modifica a los proveedores de Uruguay.</li></ul>'
     +'<h4>Avisos en la lista de OG</h4><ul>'
     +'<li><span class="badge b-ambar">Uruguay · falta FAC</span>: OG «con FAC» a la que todavía no se cargó la factura.</li>'
     +'<li><span class="badge b-rojo">⚠ Pagada sin FAC de UY</span>: la OG ya tiene pagos pero no se cargó la FAC. Cargala con el botón <b>UY</b>.</li>'
@@ -14039,7 +14043,9 @@ window.exportDicTab=exportDicTab;
 function openNuevoProv(){
   const fld=(id,lbl,ph)=>'<div class="field"><label>'+lbl+'</label><input id="'+id+'" type="text" placeholder="'+(ph||'')+'"></div>';
   openModal('Nuevo proveedor',
-    '<div class="frow c2">'+fld('np_cod','Código *','ej. PEPSA')+fld('np_cuit','CUIT','30-xxxxxxxx-x')+'</div>'
+    '<div class="frow c2">'+fld('np_cod','Código *','ej. PEPSA')+fld('np_cuit','CUIT / RUT','30-xxxxxxxx-x · RUT de Uruguay: 12 dígitos')+'</div>'
+    +'<div class="field"><label>País</label><select id="np_pais"><option value="">Argentina / otro</option><option value="UY">Uruguay (se comparte con Administración y Finanzas)</option></select>'
+    +'<div style="font-size:11px;color:var(--muted);margin-top:3px">Si es de Uruguay, el proveedor aparece también en el diccionario de Contabilidad UY. No se permiten duplicados: la app avisa si el código o el RUT ya existen.</div></div>'
     +fld('np_razon','Razón social *','Nombre completo')
     +fld('np_com','Nombre comercial','(si difiere)')
     +'<div class="frow c2">'+fld('np_dom','Domicilio')+fld('np_cp','Código postal')+'</div>'
@@ -14053,17 +14059,28 @@ async function guardarNuevoProv(){
   const cod=g('np_cod'), razon=g('np_razon');
   if(!cod||!razon){ toast('Código y razón social son obligatorios.'); return; }
   if(DIC.proveedores.some(p=>p.codigo.toLowerCase()===cod.toLowerCase())){ toast('Ya existe un proveedor con ese código.'); return; }
+  // RUT/CUIT repetido: Tango guarda 11 dígitos y el RUT de Uruguay tiene 12 (el último es el verificador), por eso se comparan los 11 primeros
+  const rutClave=t=>{ const d=String(t||'').replace(/\D/g,''); return d.length>=11?d.slice(0,11):''; };
+  const kNuevo=rutClave(g('np_cuit'));
+  const dup=kNuevo?DIC.proveedores.find(p=>rutClave(p.cuit)===kNuevo):null;
+  if(dup){ toast('Ya existe un proveedor con ese RUT/CUIT: '+dup.codigo+' ('+(dup.razon||'')+'). Usá ese código en vez de crear uno nuevo.'); return; }
+  const esUY=g('np_pais')==='UY';
   const obj={ codigo:cod, razon:razon, comercial:g('np_com')||razon, cuit:g('np_cuit'), tel:g('np_tel'), movil:'', email:g('np_email'), web:'', domicilio:g('np_dom'), cod_postal:g('np_cp'), tel2:g('np_tel2') };
   const alta={ origen:'manual', creado_por:(AUTH_USER&&AUTH_USER.email)||MI_NOMBRE||'', creado_en:new Date().toISOString() };
+  if(esUY) alta.pais='UY';
   if(!DEMO_MODE){
     try{ await sbFetch('/compras_proveedores',{method:'POST',body:JSON.stringify(Object.assign({},obj,alta))}); }
     catch(e){
+      const msg=String((e&&e.message)||e||'');
+      // duplicado detectado por la base: se avisa y no se reintenta (el reintento de abajo es solo para bases sin las columnas nuevas)
+      if(/ya existe|ya lo usa|ya está/i.test(msg)){ toast(msg); return; }
+      if(esUY&&/pais/i.test(msg)){ toast('Falta correr sql/2026-12_proveedores_uy_compartidos.sql en Supabase para cargar proveedores de Uruguay.'); return; }
       // origen/creado_* aún no creados (sql/2026-10_proveedores_origen.sql): guardo como antes
       try{ await sbFetch('/compras_proveedores',{method:'POST',body:JSON.stringify(obj)}); PROV_CON_ORIGEN=false; alta.origen=''; alta.creado_por=''; alta.creado_en=''; }
       catch(e2){ toast('No se pudo guardar: '+(e2.message||e2)); return; }
     }
   }
-  Object.assign(obj, alta, {origen_lbl:_provOrigenLbl(alta.origen)});
+  Object.assign(obj, alta, {origen_lbl:_provOrigenLbl(alta.origen), pais:esUY?'UY':''});
   DIC.proveedores.push(obj);
   DIC.proveedores.sort((a,b)=>a.codigo.localeCompare(b.codigo));
   closeModal(); toast('Proveedor agregado'); renderDic();
@@ -14411,14 +14428,15 @@ async function syncProvAnalizar(){
     Object.keys(tango).sort().forEach(c=>{
       const t=tango[c], a=app[c];
       if(!a){ nuevos.push(t); return; }
+      if(a.pais==='UY') return;   // proveedores de Uruguay: el RUT manda el diccionario de Uruguay, no el export de Tango
       const diffs=[];
       CAMPOS.forEach(([k,lbl])=>{ if(t[k] && _syncNorm(a[k])!==t[k]) diffs.push([lbl, a[k]||'', t[k]]); });
       if(diffs.length) modificados.push({t, diffs});
     });
-    const enAppNoTango=Object.keys(app).filter(c=>!tango[c]).map(c=>app[c]);
+    const enAppNoTango=Object.keys(app).filter(c=>!tango[c] && app[c].pais!=='UY').map(c=>app[c]);
     // Origen: los que están en el export quedan como Tango; los que no, se pueden marcar como Manual (opcional)
     // No depende de PROV_CON_ORIGEN: si la página se cargó antes de crear la columna, igual se intenta (y si falla, se avisa)
-    const marcarTango=Object.keys(app).filter(c=>tango[c] && app[c].origen!=='tango').map(c=>app[c].codigo);
+    const marcarTango=Object.keys(app).filter(c=>tango[c] && app[c].origen!=='tango' && app[c].pais!=='UY').map(c=>app[c].codigo);
     const sinOrigenNoTango=enAppNoTango.filter(a=>!a.origen).map(a=>a.codigo);
     SYNC_PROV={nuevos, modificados, enAppNoTango, marcarTango, sinOrigenNoTango, totTango:Object.keys(tango).length};
     msg.style.color='var(--muted)';
@@ -15477,7 +15495,7 @@ function paintDic(){
         +'<td style="font-size:11.5px">'+esc(r.tel||'—')+'</td>'
         +'<td style="font-size:11.5px">'+esc(r.movil||'—')+'</td>'
         +'<td style="font-size:11.5px">'+(r.email?'<a href="mailto:'+esc(r.email)+'">'+esc(r.email)+'</a>':'—')+'</td>'
-        +'<td style="font-size:11.5px;white-space:nowrap"'+(r.creado_por||r.creado_en?' title="Alta: '+_spCuando({autor:r.creado_por, fecha:r.creado_en})+'"':'')+'>'+(r.origen==='manual'?'<span class="badge b-ambar">Manual</span>':(r.origen==='tango'?'<span class="badge b-gris">Tango</span>':'<span style="color:var(--muted)">Sin dato</span>'))+'</td>'
+        +'<td style="font-size:11.5px;white-space:nowrap"'+(r.creado_por||r.creado_en?' title="Alta: '+_spCuando({autor:r.creado_por, fecha:r.creado_en})+'"':'')+'>'+(r.origen==='manual'?'<span class="badge b-ambar">Manual</span>':(r.origen==='tango'?'<span class="badge b-gris">Tango</span>':'<span style="color:var(--muted)">Sin dato</span>'))+(r.pais==='UY'?' <span class="badge b-azul" title="Proveedor de Uruguay: se comparte con Administración y Finanzas (código y RUT)">Uruguay</span>':'')+'</td>'
         +'<td>'+(r.origen==='manual'?'<button class="btn ghost sm" title="Eliminar (solo cargas manuales sin OG)" onclick="askDelProv(\''+esc(r.codigo).replace(/'/g,"\\'")+'\')">Eliminar</button>':'')+'</td></tr>').join('')+'</tbody></table></div>'
       +(rows.length>500?'<div style="font-size:11.5px;color:var(--muted);margin-top:8px">Mostrando 500 de '+rows.length+'. Usá el buscador para filtrar.</div>':'');
     const syncProvBtn=ROLE.admin?'<button class="btn sm" onclick="openSyncProv()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:14px;height:14px;margin-right:5px;vertical-align:-2px"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v5h-5"/></svg>Sincronizar con Tango</button>':'';
@@ -20088,6 +20106,8 @@ async function reloadDicts(background){
           catch(colErr2){ /* columnas nuevas aún no creadas: caigo al select clásico */ provs = await sbFetchAll('/compras_proveedores?select=codigo,razon,comercial,cuit,tel,movil,email,web&order=codigo.asc'); } } }
         if(provs && provs.length) PROV_CON_ORIGEN=('origen' in provs[0]);
         if(provs && provs.length) DIC.proveedores = provs.map(p=>({codigo:p.codigo, razon:p.razon||'', comercial:p.comercial||p.razon||'', cuit:p.cuit||'', tel:p.tel||'', movil:p.movil||'', email:p.email||'', web:p.web||'', provincia_cod:p.provincia_cod||'', provincia:p.provincia||'', actividad:p.actividad||'', iva:p.iva||'', domicilio:p.domicilio||'', cod_postal:p.cod_postal||'', tel2:p.tel2||'', origen:p.origen||'', creado_por:p.creado_por||'', creado_en:p.creado_en||'', origen_lbl:_provOrigenLbl(p.origen)}));
+        // País (sql/2026-12_proveedores_uy_compartidos.sql): 'UY' = proveedor de Uruguay, compartido con Administración y Finanzas
+        try{ const ps=await sbFetchAll('/compras_proveedores?select=codigo,pais&pais=eq.UY'); const m={}; ps.forEach(x=>{ m[x.codigo]=x.pais; }); DIC.proveedores.forEach(p=>{ p.pais=m[p.codigo]||''; }); }catch(ePais){ /* columna aún no creada */ }
       }catch(e){ /* si la tabla está vacía o falla, queda el ejemplo embebido */ } })(),
       // Artículos: idem. Costo de referencia (ARS/USD/fecha/proveedor, para valorizar Abastecimiento) es un agregado
       // reciente: si la columna todavía no existe en producción, cae al select clásico.
