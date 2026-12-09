@@ -80,6 +80,8 @@ lista las funciones de origen.
     con fidelidad: si algo falla o se saltó, decirlo con la salida real.
 
 - **Instructivo:** la solapa «Instructivo» de Compras (`comprasGuia()` en `index.html`) tiene texto fijo. Todo cambio que modifique cómo se usa la pantalla (botones, campos, estados, permisos, circuito, pedido de pago de FAC de UY) tiene que actualizar `comprasGuia()` en el mismo commit.
+  Lo mismo si se agrega/quita una sección del menú, cambian los permisos o cambia el circuito de pago:
+  la parte general (`cgGeneral()`: «Permisos», «Mapa de secciones», «Del pedido al pago») vive en la misma solapa.
 
 ## Tablas — siempre así (pedido de Mica)
 

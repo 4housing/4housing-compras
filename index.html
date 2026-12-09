@@ -8972,9 +8972,80 @@ function setComprasTab(t){ COMPRAS_TAB=t; renderCompras(); }
 window.setComprasTab=setComprasTab;
 /* ===== Instructivo de Compras (texto fijo; mantener al día cuando cambie la pantalla) ===== */
 const CG_CSS='<style>.cguia{padding:12px 18px 16px;font-size:13px;line-height:1.6}.cguia ol,.cguia ul{margin:4px 0 8px;padding-left:22px}.cguia li{margin:3px 0}.cguia h4{margin:12px 0 4px;font-size:13.5px}.cguia .nota{background:#faf9f4;border:1px solid var(--line);border-radius:8px;padding:8px 12px;margin:8px 0;font-size:12.5px}.cguia table{border-collapse:collapse;margin:6px 0;font-size:12.5px}.cguia td,.cguia th{border:1px solid var(--line);padding:4px 9px;text-align:left;vertical-align:top}</style>';
-function cgSec(tit,html){ return '<div class="card" style="margin-top:14px"><div class="card-h"><h3>'+tit+'</h3></div><div class="cguia">'+html+'</div></div>'; }
+function cgSec(tit,html,id){ return '<div class="card" style="margin-top:14px"'+(id?' id="'+id+'"':'')+'><div class="card-h"><h3>'+tit+'</h3></div><div class="cguia">'+html+'</div></div>'; }
+function cgIr(id){ const e=document.getElementById(id); if(e) e.scrollIntoView({behavior:'smooth',block:'start'}); }
+window.cgIr=cgIr;
+function cgIndice(){
+  const it=[['cg-app','La app en general'],['cg-perm','Permisos: quién puede qué'],['cg-tablas','Cómo se usan las tablas'],['cg-mapa','Mapa de secciones'],['cg-circ','Del pedido al pago'],['cg-og','Solapa Compras en detalle'],['cg-uy','Facturas de Uruguay']];
+  return '<div class="card" style="margin-top:0"><div class="card-h"><h3>Índice</h3></div><div class="cguia">'
+    +it.map(x=>'<a href="#" onclick="cgIr(\''+x[0]+'\');return false" style="margin-right:16px;display:inline-block">'+x[1]+'</a>').join('')+'</div></div>';
+}
+/* Parte general del Instructivo: la app completa (menú, permisos, tablas, secciones, circuito).
+   Mantener al día cuando se agregue/quite una sección del menú o cambien los permisos. */
+function cgGeneral(){
+  return cgSec('La app en general',
+    '<p>Esta es la app de <b>Compras y Operaciones</b> de 4housing y forma parte del portal 4housing. Se entra con tu cuenta de <b>Microsoft</b>.</p>'
+    +'<h4>Cómo está armada la pantalla</h4><ul>'
+    +'<li><b>Menú de la izquierda</b> (grupo «Operaciones»): cada ítem es una sección. Solo ves las secciones habilitadas para vos; por ejemplo, «Master de costos» aparece únicamente con permiso propio.</li>'
+    +'<li><b>Arriba de cada sección</b>: el título, una línea que explica para qué sirve y, a la derecha, los botones de acción de esa sección (cambian de una sección a otra y según tus permisos).</li>'
+    +'<li><b>Solapas</b>: varias secciones se dividen en solapas (por ejemplo Compras: Órdenes de gasto, Resumen, Gráficos, Instructivo).</li></ul>'
+    +'<div class="nota">Los datos están en una base compartida del portal: lo que cargás lo ve el resto de las personas que tengan acceso a esa información.</div>','cg-app')
+  +cgSec('Permisos: quién puede qué',
+    '<p>Lo que ves y lo que podés hacer depende de los permisos de tu usuario (se pueden tener varios a la vez). Si un botón o una sección no aparece, es porque no tenés ese permiso: pedíselo a administración.</p>'
+    +'<table><tr><th>Permiso</th><th>Qué habilita</th></tr>'
+    +'<tr><td>Comprador</td><td>Crear OG y editar las OG donde figura como comprador, liberar a pago, pedir pago adelantado, crear solicitudes de pago y cargar SOLP.</td></tr>'
+    +'<tr><td>Certificador</td><td>Certificar las OG que tiene asignadas. También puede cargar evaluaciones de proveedores.</td></tr>'
+    +'<tr><td>Tesorero</td><td>En Tesorería: registrar pagos e ingresar fondos de caja. Cualquier persona puede <b>ver</b> Tesorería; lo que se restringe son las acciones.</td></tr>'
+    +'<tr><td>Abastecimiento (pañol)</td><td>Gestionar solicitudes, modelos de kits y otras acciones dentro de Abastecimiento.</td></tr>'
+    +'<tr><td>Confidencial</td><td>Ver datos confidenciales (cuentas y auxiliares contables).</td></tr>'
+    +'<tr><td>N° de asiento Tango / Eliminar pagos</td><td>Permisos propios, para un grupo reducido de personas: no los trae el rol Tesorero ni el de administrador por sí solos.</td></tr>'
+    +'<tr><td>Dirección</td><td>Acciones de estructura en Gestión de Proyectos.</td></tr>'
+    +'<tr><td>Master de costos</td><td>Permisos propios: ver, cargar precios y generar versiones, y aprobar (Comercial).</td></tr>'
+    +'<tr><td>Administrador</td><td>Todo, sin la restricción de «solo mis OG».</td></tr></table>'
+    +'<div class="nota"><b>Reglas por OG:</b> el comprador solo edita las OG donde figura como comprador, y el certificador solo certifica las OG que tiene asignadas. Cuando una OG ya tiene algo certificado o cerrado, la cabecera (Proveedor, Fecha, Condición, Moneda, Cotización) queda bloqueada; solo la puede seguir corrigiendo un administrador.</div>','cg-perm')
+  +cgSec('Cómo se usan las tablas',
+    '<p>Las tablas de Compras y de Compras ↔ Finanzas funcionan así:</p><ul>'
+    +'<li><b>Ancho de columnas</b>: arrastrá el borde del título. En Compras el ancho queda guardado para tu usuario.</li>'
+    +'<li><b>Auto-ajustar columnas</b>: vuelve las columnas a su ancho natural.</li>'
+    +'<li><b>Flecha ▾ del título</b>: filtro tipo Excel por los valores de esa columna (con rango de fechas donde hay fechas). <b>Limpiar filtros</b> los saca todos.</li>'
+    +'<li><b>Ordenar</b>: en Compras ↔ Finanzas, un clic en el título ordena ascendente, el segundo descendente (se ve ▲/▼). El ▾ y el borde de ajuste no ordenan.</li>'
+    +'<li><b>Comentarios e historial</b>: siempre con usuario, fecha y hora.</li>'
+    +'<li><b>Exportar Excel</b>: disponible en Compras y en Seguimiento; baja lo que estás viendo, con los filtros aplicados.</li></ul>','cg-tablas')
+  +cgSec('Mapa de secciones',
+    '<p>Estas son las secciones del menú, en el orden en que aparecen.</p>'
+    +'<table><tr><th>Sección</th><th>Para qué sirve</th></tr>'
+    +'<tr><td><b>Gestión de Proyectos</b></td><td>Base presupuestaria del costeo y seguimiento de las OC de Tango contra el presupuesto, por rubro. Se arma por proyecto (botón «Nuevo proyecto»); las acciones de estructura son de Dirección.</td></tr>'
+    +'<tr><td><b>Compras</b></td><td>Órdenes de gasto (OG): certificación de avances y liberación de pagos. Ver «Solapa Compras en detalle» más abajo.</td></tr>'
+    +'<tr><td><b>Seguimiento</b></td><td>Semáforo de OG por fecha de entrega: <b>Vencidas</b>, <b>Por vencer</b> (dentro de los próximos días que indica la pantalla) y <b>Proyectadas</b>. Si tocás un total, la lista se filtra. Desde acá también se puede <b>Certificar</b> y <b>Liberar a pago</b>, y exportar a Excel.</td></tr>'
+    +'<tr><td><b>SOLP</b></td><td>Solicitudes de pedido por obra, comprador y estado. Quien puede editar OG crea una con «Nueva SOLP».</td></tr>'
+    +'<tr><td><b>Comparativas</b></td><td>Comparación homogénea de 3 o más ofertas por material: precio sin IVA, en una sola moneda, valor contado y por unidad, con un puntaje guía; la decisión final es del comprador. Se crea con «Nueva comparativa».</td></tr>'
+    +'<tr><td><b>Master de costos</b></td><td>Acceso restringido. Insumos con precio y respaldo, APU, costeos y versiones de LABO y 4housing. Solapas: Costeos, Versiones, Insumos y precios, APU. Los precios van en US$ sin IVA; una versión que mueve más del umbral configurado la aprueba Comercial.</td></tr>'
+    +'<tr><td><b>Tesorería</b></td><td>Pagos y caja. Solapas: <b>Proyectado</b> (lo que viene a pagar, según su situación: pendiente de certificar, pendiente de liberar, OK para pagar, adelantos pedidos), <b>Pagos pendientes</b> (liberado sin pagar y adelantos pedidos), <b>Órdenes de pago</b> y <b>Arqueo de caja</b> (pesos y dólares). Las OG que se pagan desde Santander UY no salen de esta caja: las paga Finanzas.</td></tr>'
+    +'<tr><td><b>Compras ↔ Finanzas</b></td><td>Pedidos de pago, facturas sin OC e informes de Tango, compartidos con Administración y Finanzas: reemplaza el circuito por mail. Ver «Del pedido al pago».</td></tr>'
+    +'<tr><td><b>Abastecimiento</b></td><td>Egreso de consumibles a producción: carga, valorización y stock. Solapas: OTs, Pañol, Depósito, Herramientas, Modelos de Kits, Precios, Egresos y saldos, Análisis, Diccionario de abastecimiento y Cierres de mes.</td></tr>'
+    +'<tr><td><b>Mantenimiento</b></td><td>Programa anual: se planifican los meses y se confirma lo realizado. Solapas: Resumen, Programa anual, Inspecciones y Herramientas; el año se elige arriba a la derecha.</td></tr>'
+    +'<tr><td><b>Evaluación de Proveedores</b></td><td>Sistema de gestión (SIG), ISO 9001 §8.4: evaluación de desempeño y proveedores críticos. «Nueva evaluación» la pueden usar compradores, certificadores y administradores.</td></tr>'
+    +'<tr><td><b>Diccionarios</b></td><td>Datos maestros de referencia, a disposición de todas las áreas. Solapas: Proveedores, Artículos, Depósitos, Series activas, Módulos, Clasificación renglón, Opciones OG, Motivos de cierre, Cotización USD, Cuentas contables y Auxiliares.</td></tr>'
+    +'<tr><td><b>Índices</b></td><td>IPC, CAC y Polinómica, mes a mes, para actualizar precios si vuelve la inflación.</td></tr>'
+    +'<tr><td><b>Actualización de precios</b></td><td>Calculadora: variación de un índice entre dos períodos.</td></tr></table>','cg-mapa')
+  +cgSec('Del pedido al pago',
+    '<p>Hay dos caminos de pago que conviene no mezclar:</p>'
+    +'<h4>1. Pago por caja, a partir de una OG (Compras → Tesorería)</h4><ol>'
+    +'<li>El comprador crea la <b>OG</b> en Compras.</li>'
+    +'<li>El certificador <b>certifica</b> lo recibido o ejecutado.</li>'
+    +'<li>El comprador <b>libera a pago</b> lo certificado.</li>'
+    +'<li><b>Tesorería</b> lo ve en «Pagos pendientes» y arma y registra el pago. Si hay que pagar antes de certificar, el comprador pide un <b>pago adelantado</b> (botón $).</li></ol>'
+    +'<h4>2. Pedidos de pago a Finanzas (Compras ↔ Finanzas)</h4>'
+    +'<p>Se usa para las facturas que gestiona Administración y Finanzas. Tiene cuatro solapas:</p><ul>'
+    +'<li><b>Pendientes de facturar</b>: OC de Tango con saldo sin facturar. Se adjunta la factura de cada OC y se pide el pago en el mismo paso, o se guarda y se pide después tildándola.</li>'
+    +'<li><b>Pagos solicitados</b>: los pedidos de pago, con fecha y responsable. El estado (<b>En gestión</b> / <b>Pagada</b>) lo informa Administración; desde acá se comenta o se cancela el pedido.</li>'
+    +'<li><b>Pagos a realizar</b>: reporte de Tango con el Auxiliar, la OC, el Remito y el Comprador de cada factura. Se tildan las facturas y se pide el pago, con un comentario si hace falta.</li>'
+    +'<li><b>Facturas sin OC</b>: facturas que llegaron a Finanzas sin orden de compra. Las carga Administración y Finanzas; Compras informa la OC que generó (o «No corresponde») y Finanzas la cierra.</li></ul>'
+    +'<p>Los informes de Tango los carga Administración y Finanzas; Compras solo los consulta. Para proveedores de Uruguay que se pagan desde Santander UY, el pedido se hace desde el botón <b>UY</b> de la OG (ver «Facturas de Uruguay» más abajo).</p>','cg-circ')
+  +'<h3 id="cg-og" style="margin:22px 4px 0;font-size:15px">Solapa Compras en detalle</h3>';
+}
 function comprasGuia(){
-  return CG_CSS
+  return CG_CSS+cgIndice()+cgGeneral()
   +cgSec('Para qué sirve esta pantalla',
     '<p>Acá se cargan y se siguen las <b>órdenes de gasto (OG)</b> de Compras: qué se compró, a quién, por cuánto, cuánto se certificó, cuánto se liberó a pago y cuánto se pagó. Tiene cuatro solapas: <b>Órdenes de gasto</b>, <b>Resumen</b>, <b>Gráficos</b> e <b>Instructivo</b>.</p>'
     +'<h4>Circuito de una OG</h4><ol>'
@@ -9050,7 +9121,7 @@ function comprasGuia(){
     +'<li>Finanzas hace la transferencia desde Santander UY y marca el pedido como <b>Pagada</b>.</li>'
     +'<li>En ese momento la OG registra el pago <b>por el neto</b> (sin IVA), medio «Transferencia Santander UY».</li>'
     +'<li>Si Finanzas devuelve el pedido a «En gestión», ese pago de la OG se anula.</li></ul>'
-    +'<div class="nota"><b>Control:</b> no se puede pedir más neto que el disponible de la OG (se tolera una diferencia de 1 % por redondeos). Si necesitás más, primero modificá la OG. El IVA no puede ser negativo ni mayor al neto.</div>');
+    +'<div class="nota"><b>Control:</b> no se puede pedir más neto que el disponible de la OG (se tolera una diferencia de 1 % por redondeos). Si necesitás más, primero modificá la OG. El IVA no puede ser negativo ni mayor al neto.</div>','cg-uy');
 }
 
 function comprasTabs(){
