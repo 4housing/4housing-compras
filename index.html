@@ -9094,6 +9094,7 @@ function comprasGuia(){
       +'<li><b>Se paga desde</b>: <i>Caja</i> (lo normal; en una OG de Uruguay es el <b>efectivo</b> de la caja en US$ de Tesorería) o <i>Santander UY</i> (transferencia que pide el comprador a Finanzas; solo OG en US$ de Uruguay con FAC).</li>'
     +'<li>Si hay anticipo, indicá el <b>% y método de anticipo</b>.</li>'
     +'<li>Cargá los <b>renglones</b> (artículo, cantidad, precio). Si no hay renglones, completá <b>Monto total</b>. Podés poner una <b>Bonificación de la OG %</b>.</li>'
+    +'<li><b>Mantenimiento de módulos y reefers</b>: si el renglón tiene un módulo cargado, al guardar la app revisa que la clasificación coincida con lo que es hoy esa serie según <b>Diccionarios → Módulos</b> (columna <b>Tipo (mant.)</b>): reefer → <b>MANTRF</b>, módulo → <b>MANMOD</b>. Si no coincide, avisa; podés corregir o guardar igual. Un reefer que se alquila como pañol figura como Módulo. El tipo lo cambia un administrador.</li>'
     +'<li>Completá lo que aplique: <b>SOLP N°</b>, <b>Compra urgente</b>, <b>COSTEO_NEW</b>, <b>ESTRUCTURA</b>, <b>POSTVENTA</b>, <b>Desvío</b>, <b>Alcance</b> y <b>Observaciones</b>.</li>'
     +'<li>Guardá.</li></ol>'
     +'<div class="nota"><b>Importante:</b> el importe de la OG es el <b>neto</b> (sin IVA). El IVA se carga recién cuando se pide el pago de la factura.</div>')
@@ -13544,11 +13545,14 @@ function addOGItem(){
 }
 function delOGItem(i){ if(OG_ITEMS[i]&&OG_ITEMS[i]._locked){ toast('Ese renglón ya está certificado o tiene saldo cerrado: no se puede eliminar.'); return; } OG_ITEMS.splice(i,1); renderOGItems(); }
 window.addOGItem=addOGItem; window.delOGItem=delOGItem; window.updateOGTotal=updateOGTotal;
-// Módulo vs reefer: el código del módulo dice qué es (R… = reefer, M… = módulo; A00002 / A00001 = genéricos).
-// Devuelve la clasificación sugerida si la del renglón no coincide con lo que se mantiene, o null.
+// Módulo vs reefer: sale de Diccionarios → Módulos (tabla compras_modulos_tipo, por serie), NO de la letra del código:
+// un reefer que se alquila como pañol pasa a ser módulo. Serie sin tipo cargado → no se avisa.
+// _ogMantChoque devuelve la clasificación sugerida si la del renglón no coincide con lo que se mantiene, o null.
 const CLASIF_MANT_MODULO='MANMOD', CLASIF_MANT_REEFER=['MANTRF','MANREF'];
-function _modTipo(m){ const c=String(m||'').split(' - ')[0].trim().toUpperCase();
-  if(c==='A00002' || /^R\d/.test(c)) return 'reefer'; if(c==='A00001' || /^M\d/.test(c)) return 'modulo'; return null; }
+let MODULOS_TIPO={};   // serie normalizada → {serie, tipo:'reefer'|'modulo', actualizado_por, actualizado_en}
+function _serieNorm(x){ return String(x||'').toUpperCase().replace(/[^A-Z0-9]/g,''); }
+function _serieTipo(serie){ const r=MODULOS_TIPO[_serieNorm(serie)]; return r ? r.tipo : null; }
+function _modTipo(m){ const ser=String(m||'').split(' - ').slice(1).join(' - '); return ser ? _serieTipo(ser) : null; }
 function _ogMantChoque(it){
   const cc=String(it&&it.centro_costos||'').trim().toUpperCase(), tipos=(it.modulos||[]).map(_modTipo);
   if(cc===CLASIF_MANT_MODULO && tipos.includes('reefer')) return { sug:'MANTRF', que:'un reefer', mods:(it.modulos||[]).filter(m=>_modTipo(m)==='reefer') };
@@ -13611,8 +13615,8 @@ async function saveOG(id){
   if(estMod.length){ alert('No se puede guardar: estos renglones son de ESTRUCTURA pero el artículo imputa a una cuenta de PROYECTOS (lo accesorio sigue a lo principal):\n\n'+estMod.join('\n')+'\n\nCambiá el artículo por uno que corresponda a estructura, por ejemplo:\n'+_estrucAlternativas()+'\n\nSi es un mantenimiento, cambiá la clasificación (MANBSU, MANMOD, MANTRF, DTM, MANROD, MANHRR, MANMYU).'); return; }
   // Aviso (no bloquea): mantenimiento de un reefer clasificado como módulo, o al revés. Solo renglones que todavía se pueden cambiar.
   const mantChoque=[]; OG_ITEMS.forEach((it,i)=>{ if(it._locked && !it._artFaltaba) return; const ch=_ogMantChoque(it);
-    if(ch) mantChoque.push('Renglón '+(i+1)+': '+it.centro_costos+' ('+clasifDesc(it.centro_costos)+') pero el módulo es '+ch.que+' ('+ch.mods.map(m=>String(m).split(' - ')[0]).join(', ')+') → ¿no debería ser '+ch.sug+' ('+clasifDesc(ch.sug)+')?'); });
-  if(mantChoque.length && !confirm('Revisá la clasificación:\n\n'+mantChoque.join('\n')+'\n\nLa clasificación define la cuenta del asiento (módulo 52000011 / reefer 52000012).\n\nAceptar = guardar igual · Cancelar = volver y corregir')) return;
+    if(ch) mantChoque.push('Renglón '+(i+1)+': '+it.centro_costos+' ('+clasifDesc(it.centro_costos)+') pero el módulo es '+ch.que+' ('+ch.mods.join(', ')+') → ¿no debería ser '+ch.sug+' ('+clasifDesc(ch.sug)+')?'); });
+  if(mantChoque.length && !confirm('Revisá la clasificación:\n\n'+mantChoque.join('\n')+'\n\nSi es reefer o módulo sale de Diccionarios → Módulos (columna «Tipo (mant.)»). La clasificación define la cuenta del asiento (módulo 52000011 / reefer 52000012).\n\nAceptar = guardar igual · Cancelar = volver y corregir')) return;
   const items=OG_ITEMS.filter(it=>(it.cod_art||'').trim()||(it.articulo||'').trim()||it.precio_unit)
     .map(it=>({cod_art:it.cod_art||'',articulo:it.articulo||'',hito:it.hito||'',cert_modo:(it.cert_modo==='unid'?'unid':'pct'),centro_costos:it.centro_costos||'',modulos:(it.modulos||[]).slice(0,5),cant:+it.cant||0,um:it.um||'UNI',precio_unit:+it.precio_unit||0,fecha_entrega:it.fecha_entrega||'',deposito:it.deposito||'',bonif_pct:+it.bonif_pct||0,imp:it.imp||{}}));
   const gv=id=>document.getElementById(id).value;
@@ -14098,8 +14102,8 @@ function exportDicTab(){
     let rows=SERIES_ACTIVAS.filter(r=>r.familia==='modulo').filter(r=>dicRowPass('modulos',r));
     if(q) rows=rows.filter(r=>dicMatch(r,q));
     rows=dicApplySort('modulos',rows);
-    aoa=[['Cód. Depósito','Descripción depósito','Cód. Artículo','Descripción','Serie','Adicional 1','Comentario','Adicional 2','Código de Barras','Auxiliar 04','Partida','N° Despacho'],
-      ...rows.map(r=>[r.cod_deposito,r.desc_deposito,r.cod_articulo,r.descripcion,r.serie,r.adicional_1,r.comentario,r.adicional_2,r.codigo_barras,r._aux||'—',r.partida,r.numero_despacho])];
+    aoa=[['Cód. Depósito','Descripción depósito','Cód. Artículo','Descripción','Serie','Tipo (mant.)','Adicional 1','Comentario','Adicional 2','Código de Barras','Auxiliar 04','Partida','N° Despacho'],
+      ...rows.map(r=>[r.cod_deposito,r.desc_deposito,r.cod_articulo,r.descripcion,r.serie,r._tipo||'—',r.adicional_1,r.comentario,r.adicional_2,r.codigo_barras,r._aux||'—',r.partida,r.numero_despacho])];
     sheetName='Módulos'; fname='Diccionario_Modulos_'+hoy+'.xlsx';
   } else if(DIC_TAB==='opcog'){
     const filt=arr=>{ let rows=arr; if(q) rows=rows.filter(x=>String(x).toLowerCase().includes(q)); return rows; };
@@ -15409,8 +15413,29 @@ function _enrichSeries(familia){
     r._aux=_serieAuxTexto(idxAux, r.serie)||'—';
     const cs=idxClas[String(r.serie||'').trim().toUpperCase()];
     r._clasif=(cs&&cs.length)?Array.from(new Set(cs)).join(' / '):'—';
+    if(familia==='modulo'){ const t=_serieTipo(r.serie); r._tipo = t==='reefer'?'Reefer':t==='modulo'?'Módulo':'—'; }
   });
 }
+function _modTipoCelda(r){
+  const t=_serieTipo(r.serie), info=MODULOS_TIPO[_serieNorm(r.serie)];
+  const tit=info&&info.actualizado_por?' title="'+esc('Cargado por '+info.actualizado_por+(info.actualizado_en?' el '+fmtDate(String(info.actualizado_en).slice(0,10)):''))+'"':'';
+  if(!ROLE.admin) return t ? '<span'+tit+'>'+(t==='reefer'?'Reefer':'Módulo')+'</span>' : '<span style="color:var(--muted)">—</span>';
+  return '<select'+tit+' style="font-size:10.5px;padding:1px 4px" data-serie="'+esc(r.serie||'')+'" onchange="setModuloTipo(this.dataset.serie,this.value)">'
+    +'<option value=""'+(t?'':' selected')+'>—</option><option value="reefer"'+(t==='reefer'?' selected':'')+'>Reefer</option><option value="modulo"'+(t==='modulo'?' selected':'')+'>Módulo</option></select>';
+}
+// Admin: cambia en Diccionarios → Módulos si una serie es reefer o módulo (define la sugerencia de MANTRF / MANMOD en la OG).
+async function setModuloTipo(serie, tipo){
+  if(!ROLE.admin){ toast('Solo un administrador puede cambiar el tipo.'); paintDic(); return; }
+  const k=_serieNorm(serie), por=(AUTH_USER&&AUTH_USER.email)||'', ahora=new Date().toISOString();
+  try{
+    if(DEMO_MODE){ /* demo: solo en memoria */ }
+    else if(!tipo) await sbFetch('/compras_modulos_tipo?serie=eq.'+encodeURIComponent(serie),{method:'DELETE',prefer:'return=minimal'});
+    else await sbFetch('/compras_modulos_tipo?on_conflict=serie',{method:'POST',body:JSON.stringify({serie, tipo, actualizado_por:por, actualizado_en:ahora}),prefer:'resolution=merge-duplicates,return=minimal'});
+  }catch(e){ toast('No se pudo guardar el tipo: '+(e&&e.message?e.message:e)); paintDic(); return; }
+  if(!tipo) delete MODULOS_TIPO[k]; else MODULOS_TIPO[k]={serie, tipo, actualizado_por:por, actualizado_en:ahora};
+  toast(serie+': '+(tipo==='reefer'?'Reefer':tipo==='modulo'?'Módulo':'sin tipo')); paintDic();
+}
+window.setModuloTipo=setModuloTipo;
 // Cruce Código de Clasificación -> grupo de Auxiliar (02 EERR, 03 Instructivo, 04 Módulo, 05 Mant. Bs Uso, 06 Muebles, 07 Herramientas, 08 Rodados).
 // Acá la clave es el CÓDIGO directo (no la serie): para clasificación, código de clasificación = código de auxiliar.
 function _lazyFillCtaSelect(sel){
@@ -15703,20 +15728,21 @@ function paintDic(){
     html='<div class="card"><div class="card-h" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><h3 style="margin:0">Módulos (alquiler)</h3><span class="meta">'+rows.length+' de '+base.length+'</span>'+modTag
       +'<span style="margin-left:auto;display:inline-flex;gap:8px;align-items:center">'+limpiarBtn+syncBtn+'</span></div>'
       +'<div class="dic-scroll"><table class="grid" style="font-size:9.5px;table-layout:auto;width:100%">'
-      +'<thead><tr>'+dicTh('modulos','Depósito','cod_deposito')+dicTh('modulos','Descripción depósito','desc_deposito')+dicTh('modulos','Artículo','cod_articulo')+dicTh('modulos','Descripción','descripcion')+dicTh('modulos','Serie','serie')+dicTh('modulos','Adic. 1','adicional_1')+dicTh('modulos','Comentario','comentario')+dicTh('modulos','Adic. 2','adicional_2')+dicTh('modulos','Cód. Barras','codigo_barras')+dicTh('modulos','Auxiliar 04','_aux')+'</tr></thead><tbody>'
+      +'<thead><tr>'+dicTh('modulos','Depósito','cod_deposito')+dicTh('modulos','Descripción depósito','desc_deposito')+dicTh('modulos','Artículo','cod_articulo')+dicTh('modulos','Descripción','descripcion')+dicTh('modulos','Serie','serie')+dicTh('modulos','Tipo (mant.)','_tipo')+dicTh('modulos','Adic. 1','adicional_1')+dicTh('modulos','Comentario','comentario')+dicTh('modulos','Adic. 2','adicional_2')+dicTh('modulos','Cód. Barras','codigo_barras')+dicTh('modulos','Auxiliar 04','_aux')+'</tr></thead><tbody>'
       +rows.slice(0,500).map(r=>'<tr>'
         +'<td style="'+nowrap+'">'+esc(r.cod_deposito||'—')+'</td>'
         +'<td style="font-size:10.5px">'+esc(r.desc_deposito||'—')+'</td>'
         +'<td style="'+nowrap+';color:var(--muted)">'+esc(r.cod_articulo||'—')+'</td>'
         +'<td style="'+nowrap+'" title="'+esc(r.descripcion||'')+'">'+esc(r.descripcion||'—')+'</td>'
         +'<td style="'+nowrap+'"><strong>'+esc(r.serie)+'</strong></td>'
+        +'<td style="'+nowrap+'">'+_modTipoCelda(r)+'</td>'
         +'<td style="'+nowrap+';color:var(--muted)">'+esc(r.adicional_1||'—')+'</td>'
         +'<td style="'+nowrap+';color:var(--muted)" title="'+esc(r.comentario||'')+'">'+esc(r.comentario||'—')+'</td>'
         +'<td style="'+nowrap+';color:var(--muted)">'+esc(r.adicional_2||'—')+'</td>'
         +'<td style="'+nowrap+';color:var(--muted)">'+esc(r.codigo_barras||'—')+'</td>'
         +'<td style="'+nowrap+';color:'+(r._aux==='—'?'#b3261e':'var(--muted)')+'">'+esc(r._aux)+'</td></tr>').join('')+'</tbody></table></div>'
       +(rows.length>500?'<div style="font-size:11.5px;color:var(--muted);padding:8px 15px">Mostrando 500 de '+rows.length+'. Usá el buscador o los filtros de columna (▼).</div>':'')
-      +'<div style="font-size:11.5px;color:var(--muted);padding:10px 15px">Dónde está cada módulo hoy (stock, cliente, mantenimiento, venta) y su Auxiliar 04 real, cruzado por serie. El selector de Módulo al cargar una OG ya muestra este mismo depósito y excluye los vendidos. Tocá la flechita ▼ de cada columna para filtrar, como en Excel.</div></div>';
+      +'<div style="font-size:11.5px;color:var(--muted);padding:10px 15px"><b>Tipo (mant.)</b>: si la serie hoy es <b>Reefer</b> o <b>Módulo</b> (un reefer que se alquila como pañol es Módulo). Con eso la OG sugiere MANTRF o MANMOD; solo lo cambia un administrador. Dónde está cada módulo hoy (stock, cliente, mantenimiento, venta) y su Auxiliar 04 real, cruzado por serie. El selector de Módulo al cargar una OG ya muestra este mismo depósito y excluye los vendidos. Tocá la flechita ▼ de cada columna para filtrar, como en Excel.</div></div>';
   } else if(DIC_TAB==='clasif'){
     const idxAuxCod=_clasifCodigoAGrupos();
     _clasifApplyRules();
@@ -20344,6 +20370,11 @@ async function reloadDicts(background){
         const sa=await sbFetchAll('/compras_series_activas?select=serie,familia,cod_deposito,desc_deposito,cod_articulo,descripcion,comentario,adicional_1,adicional_2,codigo_barras,partida,numero_despacho&order=serie.asc');
         if(sa&&sa.length){ SERIES_ACTIVAS.length=0; sa.forEach(r=>SERIES_ACTIVAS.push({...r})); SERIES_FROM_SUPABASE=true; }
       }catch(e){ /* si la tabla no existe todavía, queda vacío */ } })(),
+      // Tipo de cada módulo para el mantenimiento (reefer / módulo), por serie
+      (async()=>{ try{
+        const mt=await sbFetchAll('/compras_modulos_tipo?select=serie,tipo,actualizado_por,actualizado_en&order=serie.asc');
+        const m={}; (mt||[]).forEach(r=>{ m[_serieNorm(r.serie)]=r; }); MODULOS_TIPO=m;
+      }catch(e){ /* si la tabla no existe todavía, no hay tipos: la OG no avisa */ } })(),
       // Usuarios (para desplegables Comprador / Certifica la OG) — desde la vista pública (solo nombre + flags)
       (async()=>{ try{
         const us=await sbFetch('/compras_usuarios_publicos?select=nombre,es_comprador,es_certificador&order=nombre.asc');
