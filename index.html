@@ -584,15 +584,19 @@ function badge(v){ const cls=ESTADO_COLOR[String(v||'').toLowerCase()]||'b-gris'
    desde otra computadora, en vez de depender solo de este navegador. */
 let COLRESIZE_DRAG=null;
 let UI_PREFS_COLW=null; // null = todavía no se cargó de Supabase; {} = cargado, vacío
+// Solo los títulos PROPIOS de la tabla: no los de tablas anidadas (ej. renglones/certificados de una OG expandida).
+// Antes se contaban también esos: con filas expandidas la tabla se estiraba a miles de px y los anchos guardados
+// caían en columnas equivocadas.
+function colResizeThs(table){ return [...table.querySelectorAll(':scope > thead > tr > th')]; }
 function colResizeSig(table){
-  const ths=[...table.querySelectorAll('thead th')].map(th=>(th.textContent||'').trim()).join('|');
+  const ths=colResizeThs(table).map(th=>(th.textContent||'').trim()).join('|');
   let h=0; for(let i=0;i<ths.length;i++) h=(h*31+ths.charCodeAt(i))|0;
   return 'colw:'+ths.length+':'+h;
 }
 // Con el layout fijo la tabla tiene que tener un ancho explícito (suma de sus columnas); si no (tablas "compactas" en ancho automático) el navegador ignora el ancho de las columnas
 function colResizeFitWidth(table){
   if(table.style.tableLayout!=='fixed') return;
-  const sum=[...table.querySelectorAll('thead th')].reduce((a,t)=>a+(parseFloat(t.style.width)||t.getBoundingClientRect().width),0);
+  const sum=colResizeThs(table).reduce((a,t)=>a+(parseFloat(t.style.width)||t.getBoundingClientRect().width),0);
   table.style.width=Math.round(sum)+'px';
   // ...pero nunca más angosta que el cuadro: si las columnas guardadas suman menos, el sobrante se reparte
   // entre ellas (antes quedaba una franja vacía a la derecha). Las tablas compactas siguen a su ancho.
@@ -603,7 +607,7 @@ function colResizeApplySaved(table){
   let saved=(UI_PREFS_COLW&&UI_PREFS_COLW[sig])||null;
   if(!saved) try{ saved=JSON.parse(localStorage.getItem(sig)||'null'); }catch(e){}
   if(!saved) return;
-  const ths=[...table.querySelectorAll('thead th')];
+  const ths=colResizeThs(table);
   table.style.tableLayout='fixed'; table.classList.add('grid-fixed');
   ths.forEach((th,i)=>{ if(saved[i]) th.style.width=saved[i]+'px'; });
   colResizeFitWidth(table);
@@ -636,7 +640,7 @@ function uiPrefGet(sig){
    guardado por vista y por usuario, igual que las columnas. */
 let RESIZING_WRAPPER=null;
 function tblWidthSig(table){
-  const ths=[...table.querySelectorAll('thead th')].map(th=>(th.textContent||'').trim()).join('|');
+  const ths=colResizeThs(table).map(th=>(th.textContent||'').trim()).join('|');
   let h=0; for(let i=0;i<ths.length;i++) h=(h*31+ths.charCodeAt(i))|0;
   return 'tblw:'+ths.length+':'+h;
 }
@@ -684,7 +688,7 @@ function colResizeInit(table){
   if(table.dataset.colresizeInit) return; table.dataset.colresizeInit='1';
   const wrap=tblEnsureHScroll(table);
   tblWidthApplySaved(wrap, table);
-  const ths=[...table.querySelectorAll('thead th')];
+  const ths=colResizeThs(table);
   if(ths.length<2) return;
   colResizeApplySaved(table);
   ths.forEach(th=>{
@@ -17191,7 +17195,7 @@ function tblAutofit(sel){
     sbFetch('/compras_ui_prefs',{method:'POST',body:JSON.stringify({user_email:AUTH_USER.email, colwidths:UI_PREFS_COLW||{}}),prefer:'resolution=merge-duplicates,return=minimal'}).catch(()=>{});
   }
   table.style.tableLayout=''; table.style.width=''; table.style.minWidth=''; table.classList.remove('grid-fixed');
-  table.querySelectorAll('thead th').forEach(th=>{ th.style.width=''; });
+  colResizeThs(table).forEach(th=>{ th.style.width=''; });
   // también el ancho del cuadro, si se había achicado a mano
   const wrap=table.closest('.tbl-hscroll'); if(wrap && wrap.style.width){ wrap.style.width=''; uiPrefSet(tblWidthSig(table), null); }
 }
