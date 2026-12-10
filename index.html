@@ -8828,6 +8828,9 @@ function ogUyFac(og){ return !!og && (og.uy_fac==='con' || og.pago_desde==='sant
 function ogFacsUY(og){ return (mem.solicitudes_pago||[]).filter(s=>(s.tipo==='transferencia_uy'||s.tipo==='factura_uy') && String(s.og_id)===String(og.id) && s.estado!=='Cancelada'); }
 // Neto de la OG que todavía no tiene FAC cargada (neto de la OG − neto de las FAC ya cargadas)
 function ogFacUYDisponible(og){ return Math.max(0, ogTotal(og)-ogFacsUY(og).reduce((a,s)=>a+Math.max(0,(+s.monto||0)-(+s.iva||0)),0)); }
+// OG de Uruguay pagada (la transferencia que registra Finanzas) antes de certificar y liberar: lo pagado que lo liberado
+// todavía no cubre, en la moneda de la OG. Es el equivalente de ogAdelantoSinCert para Uruguay, que no pasa por Tesorería.
+function ogUyPagadoSinCert(og){ return ogUyFac(og) ? Math.max(0, ogPagadoMonto(og)-ogLiberado(og)) : 0; }
 // Pedidos de transferencia UY de una OG (los que no están cancelados)
 function ogTransfUY(og){ return (mem.solicitudes_pago||[]).filter(s=>s.tipo==='transferencia_uy' && String(s.og_id)===String(og.id) && s.estado!=='Cancelada'); }
 function ogMonedaPagoCode(og){ return COND_SIN_CAJA.includes(og.condicion) ? null : (og.pago_usd ? 'USD' : 'ARS'); }
@@ -8997,7 +9000,7 @@ function comprasGuia(){
     +'<h4>Filtros</h4><ul>'
     +'<li><b>Buscador</b> y listas <b>Estado</b>, <b>Comprador</b>, <b>Proveedor</b> y <b>Se paga desde</b> (<i>Caja</i> o <i>Santander UY</i>: sirve para ver todas las OG de facturas de Uruguay).</li>'
     +'<li><b>Solo mis OG</b> y <b>Con pendientes</b>.</li>'
-    +'<li><b>Pagado sin certificar (n)</b>: OG con pagos pero sin certificación completa.</li>'
+    +'<li><b>Pagado sin certificar (n)</b>: OG con pagos pero sin certificación completa. En la fila de la OG aparece el badge ámbar «Pagado sin certificar: monto» con lo pagado que todavía falta certificar y liberar; en las OG de Uruguay avisa que Finanzas ya hizo la transferencia antes de certificar.</li>'
     +'<li>Flecha <b>▾</b> en cada columna: filtro por valores de esa columna. <b>Limpiar filtros</b> los saca todos.</li>'
     +'<li><b>Expandir todas / Contraer todas / Expandir pendientes</b> y <b>Auto-ajustar columnas</b>.</li></ul>'
     +'<h4>Columnas</h4><p>OG, Comprador, Certificador, Proveedor, Clasificación, SOLP, Detalle, Total, Avance, Estado, Pendiente y Acciones. Estados: <b>Abierta</b>, <b>En certificación</b>, <b>Certificada</b>, <b>Cerrada c/saldo</b> y <b>Anulada</b>. Al expandir una OG se ven sus renglones, certificados y pagos.</p>'
@@ -9295,7 +9298,7 @@ function ogxVal(o,f){
   if(f==='comprador') return o.comprador||'(sin comprador)';
   if(f==='certificador') return o.certificador||'(sin certificador)';
   if(f==='pendiente') return ogTienePendiente(o)?'Con pendientes':'Sin pendientes';
-  if(f==='adelanto') return ogAdelantoSinCert(o)>0.01?'Pagado sin certificar':'—';
+  if(f==='adelanto') return (ogAdelantoSinCert(o)>0.01||ogUyPagadoSinCert(o)>0.01)?'Pagado sin certificar':'—';
   if(f==='pagodesde') return ogPagoUY(o)?'Santander UY':'Caja';
   return '';
 }
@@ -9393,8 +9396,8 @@ async function _renderComprasImpl(){
       +(()=>{ if(!MI_NOMBRE) return '<button class="btn ghost sm" disabled title="Tu usuario no tiene un nombre de comprador asociado en Usuarios autorizados">Solo mis OG</button>';
           const on=_ogMiasOn(); return '<button class="btn sm'+(on?'':' ghost')+'" onclick="toggleOGMias()" title="Mostrar solo las OG donde el comprador sos vos ('+esc(MI_NOMBRE)+')">'+(on?'✓ ':'')+'Solo mis OG</button>'; })()
       +(()=>{ const on=_ogConPendOn(); return '<button class="btn sm'+(on?'':' ghost')+'" onclick="toggleOGConPend()" title="Mostrar solo las OG que todavía tienen algo por certificar o por pagar">'+(on?'✓ ':'')+'Con pendientes</button>'; })()
-      +(()=>{ const n=(mem.ogs||[]).filter(o=>!o.anulada && ogAdelantoSinCert(o)>0.01).length; if(!n && !_ogAdelOn()) return '';
-          const on=_ogAdelOn(); return '<button class="btn sm'+(on?'':' ghost')+'" style="'+(on?'':'color:#9a6b12;border-color:#e3c98f')+'" onclick="toggleOGAdel()" title="OG que Tesorería ya pagó por adelantado y falta certificar y liberar">'+(on?'✓ ':'')+'Pagado sin certificar ('+n+')</button>'; })()
+      +(()=>{ const n=(mem.ogs||[]).filter(o=>!o.anulada && (ogAdelantoSinCert(o)>0.01||ogUyPagadoSinCert(o)>0.01)).length; if(!n && !_ogAdelOn()) return '';
+          const on=_ogAdelOn(); return '<button class="btn sm'+(on?'':' ghost')+'" style="'+(on?'':'color:#9a6b12;border-color:#e3c98f')+'" onclick="toggleOGAdel()" title="OG que ya se pagaron antes de certificar y liberar (por adelanto de Tesorería o, en Uruguay, por transferencia de Finanzas)">'+(on?'✓ ':'')+'Pagado sin certificar ('+n+')</button>'; })()
       +((hayFiltroOG||OG_BUSCA)?'<button class="btn ghost sm" onclick="clearAllFiltersCompras()">Limpiar filtros</button>':'')
       +'<span style="font-size:11.5px;color:var(--muted);margin-left:auto">'+ogs.length+' de '+ogsAll.length+' OG</span></div>'
     +'<div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">'
@@ -9423,6 +9426,8 @@ async function _renderComprasImpl(){
         +'<td>'+badge(ogEstado(o))+'</td>'
         +'<td>'+(ogTienePendiente(o)?'<span class="badge b-ambar">Con pendientes</span>':'<span class="badge b-verde">Sin pendientes</span>')
           +(ogAdelantoSinCert(o)>0.01?'<div style="margin-top:3px"><span class="badge b-ambar" style="white-space:nowrap;background:#fbf1e0;color:#9a6b12" title="Tesorería ya pagó por adelantado: falta certificar y liberar este monto">Pagado sin certificar: '+(ogMonedaCode(o)==='USD'?'US$ ':'$ ')+fmtNum(ogAdelantoSinCert(o),2)+'</span></div>':'')
+          // Uruguay: pagada por Finanzas (no pasa por Tesorería) antes de certificar y liberar. Si ya hay aviso de adelanto, no se repite.
+          +(ogAdelantoSinCert(o)<=0.01&&ogUyPagadoSinCert(o)>0.01?'<div style="margin-top:3px"><span class="badge b-ambar" style="white-space:nowrap;background:#fbf1e0;color:#9a6b12" title="Ya se pagó (transferencia de Finanzas) y falta certificar y liberar este monto">Pagado sin certificar: '+(ogMonedaCode(o)==='USD'?'US$ ':'$ ')+fmtNum(ogUyPagadoSinCert(o),2)+'</span></div>':'')
           +(ogPagoUY(o)?'<div style="margin-top:3px"><span class="badge b-azul" style="white-space:nowrap" title="Se paga por transferencia desde Santander UY (Finanzas)">Santander UY'
             +(()=>{ const t=ogTransfUY(o); if(!t.length) return ' · sin pedir'; const u=t[0]; return ' · '+esc(u.estado||'Pendiente')+(t.length>1?' (+'+(t.length-1)+')':''); })()+'</span></div>':'')
           +(o.uy_fac==='con'||o.uy_fac==='sin'?'<div style="margin-top:3px">'+(()=>{ if(o.uy_fac==='sin') return '<span class="badge b-gris" style="white-space:nowrap" title="Compra de Uruguay sin factura">Uruguay · sin FAC</span>';
