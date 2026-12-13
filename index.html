@@ -9035,7 +9035,7 @@ function cgGeneral(){
     +'<tr><td><b>SOLP</b></td><td>Solicitudes de pedido por obra, comprador y estado. Quien puede editar OG crea una con «Nueva SOLP».</td></tr>'
     +'<tr><td><b>Comparativas</b></td><td>Comparación homogénea de 3 o más ofertas por material: precio sin IVA, en una sola moneda, valor contado y por unidad, con un puntaje guía; la decisión final es del comprador. Se crea con «Nueva comparativa».</td></tr>'
     +'<tr><td><b>Master de costos</b></td><td>Acceso restringido. Insumos con precio y respaldo, APU, costeos y versiones de LABO y 4housing. Solapas: Costeos, Versiones, Insumos y precios, APU. Los precios van en US$ sin IVA; una versión que mueve más del umbral configurado la aprueba Comercial.</td></tr>'
-    +'<tr><td><b>Tesorería</b></td><td>Pagos y caja. Solapas: <b>Proyectado</b> (lo que viene a pagar, según su situación: pendiente de certificar, pendiente de liberar, OK para pagar, adelantos pedidos), <b>Pagos pendientes</b> (liberado sin pagar y adelantos pedidos), <b>Órdenes de pago</b> y <b>Arqueo de caja</b> (pesos y dólares). Las OG que se pagan desde Santander UY no salen de esta caja: las paga Finanzas.</td></tr>'
+    +'<tr><td><b>Tesorería</b></td><td>Pagos y caja. Solapas: <b>Proyectado</b> (lo que viene a pagar, según su situación: pendiente de certificar, pendiente de liberar, OK para pagar, adelantos pedidos), <b>Pagos pendientes</b> (liberado sin pagar y adelantos pedidos), <b>Órdenes de pago</b> (filtros ▾ por columna y buscador <b>Buscar asiento N°…</b> arriba de la tabla, para encontrar una OP por su N° de asiento Tango) y <b>Arqueo de caja</b> (pesos y dólares). Las OG que se pagan desde Santander UY no salen de esta caja: las paga Finanzas.</td></tr>'
     +'<tr><td><b>Compras ↔ Finanzas</b></td><td>Pedidos de pago, facturas sin OC e informes de Tango, compartidos con Administración y Finanzas: reemplaza el circuito por mail. Ver «Del pedido al pago».</td></tr>'
     +'<tr><td><b>Abastecimiento</b></td><td>Egreso de consumibles a producción: carga, valorización y stock. Solapas: OTs, Pañol, Depósito, Herramientas, Modelos de Kits, Precios, Egresos y saldos, Análisis, Diccionario de abastecimiento y Cierres de mes.</td></tr>'
     +'<tr><td><b>Mantenimiento</b></td><td>Programa anual: se planifican los meses y se confirma lo realizado. Solapas: Resumen, Programa anual, Inspecciones y Herramientas; el año se elige arriba a la derecha.</td></tr>'
@@ -11455,7 +11455,14 @@ window.opToggleAnuladas=opToggleAnuladas;
 function opUniqueVals(col){ const s=new Set(); (mem.pagos||[]).concat(OP_VER_ANULADAS?(mem.pagos_anulados||[]).map(opAnuladaComoPago):[]).forEach(p=>{ const v=opColVal(p,col); if(v!=='') s.add(v); }); return [...s].sort((a,b)=>String(a).localeCompare(String(b),'es',{numeric:true})); }
 let OP_FECHA={desde:'',hasta:''};
 function opFilterActive(col){ if(col==='fecha') return !!(OP_FECHA.desde||OP_FECHA.hasta); return !!(OP_FILTRO[col] && OP_FILTRO[col].length); }
+// Buscador por N° de asiento Tango (arriba de la tabla): coincide si el N° cargado contiene lo escrito.
+let OP_ASI_Q='';
+function _opAsientoNum(p){ return String(p._anulada?(p._anulada.asiento_num||p.asiento_num||''):(p.asiento_num||'')).trim(); }
+async function setOpAsientoQ(v){ OP_ASI_Q=v; await renderTesoreria(); const el=document.getElementById('opAsiQ'); if(el){ el.focus(); try{ const n=el.value.length; el.setSelectionRange(n,n); }catch(_){ } } }
+window.setOpAsientoQ=setOpAsientoQ;
 function opPassFilter(p){
+  const q=String(OP_ASI_Q||'').trim().toLowerCase();
+  if(q && !_opAsientoNum(p).toLowerCase().includes(q)) return false;
   if(OP_FECHA.desde && (p.fecha||'')<OP_FECHA.desde) return false;
   if(OP_FECHA.hasta && (p.fecha||'')>OP_FECHA.hasta) return false;
   return Object.keys(OP_FILTRO).every(col=>{ const allow=OP_FILTRO[col]; if(!allow||!allow.length) return true; return allow.includes(opColVal(p,col)); });
@@ -11482,7 +11489,7 @@ function opFilterSearch(q){ q=(q||'').toLowerCase(); document.querySelectorAll('
 function opFilterToggleAll(ck){ document.querySelectorAll('#opfList .opfitem').forEach(el=>{ if(el.style.display!=='none'){ const c=el.querySelector('.opfchk'); if(c) c.checked=ck; } }); }
 function opFilterApply(col){ const all=[...document.querySelectorAll('#opfList .opfchk')]; const chk=all.filter(c=>c.checked).map(c=>c.value); if(chk.length===all.length){ delete OP_FILTRO[col]; } else { OP_FILTRO[col]=chk; } closeOpFilter(); renderTesoreria(); }
 function opFilterClear(col){ delete OP_FILTRO[col]; closeOpFilter(); renderTesoreria(); }
-function opFilterClearAll(){ OP_FILTRO={}; OP_FECHA={desde:'',hasta:''}; renderTesoreria(); }
+function opFilterClearAll(){ OP_FILTRO={}; OP_FECHA={desde:'',hasta:''}; OP_ASI_Q=''; renderTesoreria(); }
 function openOpFechaFilter(ev){
   ev.stopPropagation(); const btn=ev.currentTarget; closeOpFilter();
   const pop=document.createElement('div'); pop.id='opFilterPop';
@@ -11519,7 +11526,7 @@ function opsView(){
   }
   let totARS=0, totUSD=0;
   const fmt2=x=>(+x||0).toLocaleString('es-AR',{minimumFractionDigits:2,maximumFractionDigits:2});
-  const hayFiltroOp=Object.keys(OP_FILTRO).some(c=>opFilterActive(c))||opFilterActive('fecha');
+  const hayFiltroOp=Object.keys(OP_FILTRO).some(c=>opFilterActive(c))||opFilterActive('fecha')||!!String(OP_ASI_Q||'').trim();
   // Números salteados sin ningún registro (ni pago ni anulada): solo sin filtros, para no confundir con lo filtrado.
   const huecos={};
   if(OP_VER_ANULADAS && !hayFiltroOp && (!OP_SORT.k || (OP_SORT.k==='op' && OP_SORT.dir===1))){
@@ -11585,6 +11592,8 @@ function opsView(){
   const nAn=(mem.pagos_anulados||[]).length;
   const btnAnuladas = nAn?'<button class="btn ghost sm" style="margin-left:8px" onclick="opToggleAnuladas()">'+(OP_VER_ANULADAS?'Ocultar anuladas':'Mostrar anuladas')+' ('+nAn+')</button>':'';
   return '<div class="card"><div class="card-h"><h3>Órdenes de pago</h3><span class="meta">Una fila por OG pagada. Tildá las OP y exportá su asiento (lo arma finanzas después del pago). Cargá el N° de asiento de Tango una vez que lo corregiste e importaste, para llevar el control de qué quedó realmente asentado. Filtrá con ▾.</span><button class="btn ghost sm" style="margin-left:auto" onclick="exportAsientoSelCaja()">Exportar asiento (CAJA)</button><button class="btn sm" style="margin-left:8px" onclick="exportAsientoSelTango()">Exportar asiento (Tango)</button>'+(hayFiltro?'<button class="btn ghost sm" style="margin-left:8px" onclick="opFilterClearAll()">Limpiar filtros</button>':'')+btnAnuladas+'</div>'
+    +'<div style="display:flex;gap:8px;align-items:center;padding:0 16px 10px;flex-wrap:wrap"><input id="opAsiQ" type="search" value="'+esc(OP_ASI_Q)+'" oninput="setOpAsientoQ(this.value)" placeholder="Buscar asiento N°…" title="Muestra solo las OP cuyo N° de asiento Tango contiene lo que escribís (ej. 815). Se combina con los filtros ▾." style="width:220px;max-width:100%;box-sizing:border-box;border:1px solid var(--line-strong);border-radius:8px;padding:6px 10px;font-size:13px">'
+    +(String(OP_ASI_Q||'').trim()?'<span style="font-size:12px;color:var(--muted)">'+pagos.length+' OP con asiento que contiene «'+esc(String(OP_ASI_Q).trim())+'»</span>':'')+'</div>'
     +'<table class="grid" style="font-size:12.5px"><thead><tr><th style="width:28px;text-align:center"><input type="checkbox" onclick="opToggleAll(this)" title="Seleccionar todo"></th>'+th('OP N°','op')+th('Fecha','fecha')+th('OG','og')+th('Prov.','prov')+th('Clasif.','clasif')+th('SOLP','solp')+th('Comprador','comprador')+th('Lugar de pago','lugar')+th('Medio','medio')+th('Caja','caja')+''+thS('TC pago','tc')+thS('Monto USD','usd')+thS('Monto ARS','ars')+''+th('Asiento Tango','asiento')+'<th style="text-align:right">Acciones</th></tr></thead><tbody>'+rows+foot+'</tbody></table></div>'
     +opsAnuladasView();
 }
