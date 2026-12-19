@@ -9401,7 +9401,7 @@ function ogxOpen(f,ev){ ev.stopPropagation(); const btn=ev.currentTarget; ogxClo
   pop.style.top=(window.scrollY+r.bottom+4)+'px'; pop.style.left=(window.scrollX+Math.max(8,Math.min(r.left,vw-330)))+'px';
   setTimeout(()=>document.addEventListener('mousedown',ogxOutside,true),0);
 }
-function ogxSearch(q){ q=(q||'').toLowerCase(); document.querySelectorAll('#ogxList .ogxitem').forEach(el=>{ el.style.display=el.getAttribute('data-v').toLowerCase().includes(q)?'flex':'none'; }); }
+function ogxSearch(q){ q=(q||'').toLowerCase(); document.querySelectorAll('#ogxList .ogxitem').forEach(el=>{ const m=el.getAttribute('data-v').toLowerCase().includes(q); el.style.display=m?'flex':'none'; if(q){ const c=el.querySelector('.ogxchk'); if(c) c.checked=m; } }); }   // como Excel: al buscar quedan tildados solo los que coinciden
 function ogxToggleAll(ck){ document.querySelectorAll('#ogxList .ogxitem').forEach(el=>{ if(el.style.display!=='none'){ const c=el.querySelector('.ogxchk'); if(c)c.checked=ck; } }); }
 function ogxApply(f){ const all=[...document.querySelectorAll('#ogxList .ogxchk')]; const chk=all.filter(c=>c.checked).map(c=>c.value); if(chk.length===all.length){ delete OGX[f]; } else { OGX[f]=chk; } ogxClose(); renderCompras(); }
 function ogxClear(f){ delete OGX[f]; ogxClose(); renderCompras(); }
