@@ -9051,11 +9051,12 @@ function cgGeneral(){
     +'<li>El comprador <b>libera a pago</b> lo certificado.</li>'
     +'<li><b>Tesorería</b> lo ve en «Pagos pendientes» y arma y registra el pago. Si hay que pagar antes de certificar, el comprador pide un <b>pago adelantado</b> (botón $).</li></ol>'
     +'<h4>2. Pedidos de pago a Finanzas (Compras ↔ Finanzas)</h4>'
-    +'<p>Se usa para las facturas que gestiona Administración y Finanzas. Tiene cuatro solapas:</p><ul>'
+    +'<p>Se usa para las facturas que gestiona Administración y Finanzas. Tiene cinco solapas:</p><ul>'
     +'<li><b>Pendientes de facturar</b>: OC de Tango con saldo sin facturar. Se adjunta la factura de cada OC y se pide el pago en el mismo paso, o se guarda y se pide después tildándola.</li>'
     +'<li><b>Pagos solicitados</b>: los pedidos de pago, con fecha y responsable. El estado (<b>En gestión</b> / <b>Pagada</b>) lo informa Administración; desde acá se comenta o se cancela el pedido.</li>'
     +'<li><b>Pagos a realizar</b>: reporte de Tango con el Auxiliar, la OC, el Remito y el Comprador de cada factura. Se tildan las facturas y se pide el pago, con un comentario si hace falta.</li>'
-    +'<li><b>Facturas sin OC</b>: facturas que llegaron a Finanzas sin orden de compra. Las carga Administración y Finanzas; Compras informa la OC que generó (o «No corresponde») y Finanzas la cierra.</li></ul>'
+    +'<li><b>Facturas sin OC</b>: facturas que llegaron a Finanzas sin orden de compra. Las carga Administración y Finanzas; Compras informa la OC que generó (o «No corresponde») y Finanzas la cierra.</li>'
+    +'<li><b>Facturas sin remito</b>: alerta armada con el Informe OC: OC que ya tienen factura pero no tienen remito cargado en Tango (siguen «Emitida», como no recibidas). Una fila por OC + factura; «Solo mis OC» muestra las tuyas. Se corrige cargando el remito en Tango (o revisando si corresponde); la fila sale con la próxima carga del Informe OC. El número en la solapa es la cantidad.</li></ul>'
     +'<p>Los informes de Tango los carga Administración y Finanzas; Compras solo los consulta. Para proveedores de Uruguay que se pagan desde Santander UY, el pedido se hace desde el botón <b>UY</b> de la OG (ver «Facturas de Uruguay» más abajo).</p>','cg-circ')
   +'<h3 id="cg-og" style="margin:22px 4px 0;font-size:15px">Solapa Compras en detalle</h3>';
 }
@@ -10041,8 +10042,8 @@ window.setSolPagoTab=setSolPagoTab;
 function renderSolicitudesPago(){
   const tab=(id,lbl)=>'<button class="mtab'+(SOLPAGO_TAB===id?' active':'')+'" onclick="setSolPagoTab(\''+id+'\')">'+lbl+'</button>';
   const fsAb=(mem.facturas_sin_oc||[]).filter(f=>f.estado!=='Cerrada').length;
-  const tabs='<div class="mtabs" style="margin:4px 0 14px">'+tab('pendfac','Pendientes de facturar')+tab('solicitudes','Pagos solicitados')+tab('pagos','Pagos a realizar')+tab('sinoc','Facturas sin OC'+(fsAb?' ('+fsAb+')':''))+'</div>';
-  const inner = SOLPAGO_TAB==='pendfac' ? pendFacturarView() : SOLPAGO_TAB==='pagos' ? pagosRealizarView() : SOLPAGO_TAB==='sinoc' ? facturasSinOCView() : solicitudesPagoView();
+  const tabs='<div class="mtabs" style="margin:4px 0 14px">'+tab('pendfac','Pendientes de facturar')+tab('solicitudes','Pagos solicitados')+tab('pagos','Pagos a realizar')+tab('sinoc','Facturas sin OC'+(fsAb?' ('+fsAb+')':''))+tab('sinrem','Facturas sin remito'+(_fsrGrupos().length?' ('+_fsrGrupos().length+')':''))+'</div>';
+  const inner = SOLPAGO_TAB==='pendfac' ? pendFacturarView() : SOLPAGO_TAB==='pagos' ? pagosRealizarView() : SOLPAGO_TAB==='sinoc' ? facturasSinOCView() : SOLPAGO_TAB==='sinrem' ? facturasSinRemitoView() : solicitudesPagoView();
   C().innerHTML=tabs+_spMetaBar()+inner;
   Object.keys(SP_Q).forEach(t=>{ const inp=document.querySelector('input[data-sptbl="'+t+'"]'); if(inp){ inp.value=SP_Q[t]; spFiltrar(inp,t); } });
 }
@@ -10950,6 +10951,70 @@ function pagosRealizarView(){
     +'<tfoot><tr><td colspan="6" style="text-align:right;font-weight:700">Total ('+visibles.length+(visibles.length!==rows.length?' de '+rows.length:'')+')</td><td style="text-align:right;font-weight:700;white-space:nowrap">'+fmtNum(total,2)+'</td><td colspan="4"></td></tr></tfoot></table>'+avisoMias+'</div>';
 }
 window.pagosRealizarView=pagosRealizarView;
+/* ===== Compras ↔ Finanzas · Facturas sin remito (alerta) =====
+   Renglones del Informe OC de Tango que ya tienen factura y no tienen remito (la OC sigue «Emitida», como no recibida).
+   Una fila por OC + proveedor + factura. Las OC anuladas no cuentan. Se corrige en Tango; sale con la próxima carga del
+   Informe OC. Misma pestaña en la app de Administración y Finanzas. */
+let FSR_SOLO_MIAS=false, _FSR_SRC=null, _FSR=[];
+function _fsrGrupos(){
+  const src=DIC.oc_informe||[]; if(_FSR_SRC===src) return _FSR;
+  const g={};
+  src.forEach(r=>{
+    const fac=_syncNorm(r.comprobante_numero);
+    if(!fac || _syncNorm(r.remito_numero) || /ANULADA/i.test(r.estado_oc||'')) return;
+    const k=nroOCTango(r.oc_numero)+'|'+_syncNorm(r.proveedor_cod).toUpperCase()+'|'+fac;
+    const o=(g[k]=g[k]||{oc:nroOCTango(r.oc_numero), prov:_syncNorm(r.proveedor_cod), fac, comp:_syncNorm(r.comprador), fecha:r.fecha_emision||'',
+      aux:_syncNorm(r.clasif_cod), eoc:_syncNorm(r.estado_oc), pago:_syncNorm(r.estado_pago), ren:[], desc:[], imp:0});
+    if(r.renglon!=null && !o.ren.includes(r.renglon)){ o.ren.push(r.renglon); o.imp+=(+r.importe_neto||0); if(r.descripcion) o.desc.push(_syncNorm(r.descripcion)); }
+    else if(r.renglon==null) o.imp+=(+r.importe_neto||0);
+  });
+  _FSR_SRC=src; _FSR=Object.values(g);
+  return _FSR;
+}
+function fsrToggleMias(){ FSR_SOLO_MIAS=!FSR_SOLO_MIAS; renderSolicitudesPago(); }
+window.fsrToggleMias=fsrToggleMias;
+function facturasSinRemitoView(){
+  const all=_fsrGrupos();
+  const header='<div class="card-h"><h3>Facturas sin remito</h3><span class="meta">Según el Informe OC de Tango: OC que ya tienen factura pero no tienen remito cargado (la OC sigue figurando como no recibida). Una fila por OC + factura. Se corrige en Tango cargando el remito; desaparece con la próxima carga del Informe OC.</span></div>';
+  if(!(DIC.oc_informe||[]).length) return '<div class="card">'+header+'<div class="empty" style="padding:20px">No hay Informe OC importado: lo carga Administración y Finanzas desde su app.</div></div>';
+  const miComp=_syncFold(MI_NOMBRE); if(!miComp) FSR_SOLO_MIAS=false;
+  const esMia=x=>!!(miComp && x.comp && _syncFold(x.comp)===miComp);
+  xlfRegister('fsr', { rows:()=>all, onChange:renderSolicitudesPago, dateVal:x=>x.fecha||'',
+    val:(x,col)=>{
+      if(col==='comp') return x.comp||'(sin comprador)';
+      if(col==='prov') return x.prov||'(sin proveedor)';
+      if(col==='oc') return x.oc;
+      if(col==='fac') return x.fac;
+      if(col==='aux') return x.aux||'(sin auxiliar)';
+      if(col==='eoc') return x.eoc||'(sin estado)';
+      if(col==='pago') return x.pago||'(sin estado)';
+      return '';
+    } });
+  const shown=_spOrdenar('fsr', all.filter(x=>xlfPass('fsr',x) && (!FSR_SOLO_MIAS || esMia(x))), {
+    comp:x=>x.comp, prov:x=>x.prov, oc:x=>+x.oc||x.oc, fe:x=>x.fecha, fac:x=>x.fac, ren:x=>x.ren.length, imp:x=>x.imp, aux:x=>x.aux, eoc:x=>x.eoc, pago:x=>x.pago });
+  const btnMias = miComp
+    ? '<button class="btn sm'+(FSR_SOLO_MIAS?'':' ghost')+'" onclick="fsrToggleMias()" title="Mostrar solo las OC donde el comprador sos vos ('+esc(MI_NOMBRE)+')">'+(FSR_SOLO_MIAS?'✓ ':'')+'Solo mis OC</button>'
+    : '<button class="btn ghost sm" disabled title="Tu usuario no tiene un nombre de comprador asociado en Usuarios autorizados">Solo mis OC</button>';
+  const filas=shown.map(x=>'<tr data-q="'+esc(_syncFold([x.comp,x.prov,_spProvNombre(x.prov),x.oc,x.fac,x.aux,x.desc.join(' ')].join(' ')))+'">'
+      +'<td style="font-size:11px">'+(x.comp?esc(x.comp):'<span style="color:var(--muted)">—</span>')+'</td>'
+      +'<td style="font-size:11px"><strong>'+esc(x.prov)+'</strong> '+esc(_spProvNombre(x.prov))+'</td>'
+      +'<td><strong>'+esc(x.oc)+'</strong></td>'
+      +'<td style="white-space:nowrap">'+(x.fecha?fmtDate(x.fecha):'—')+'</td>'
+      +'<td>'+esc(x.fac)+'</td>'
+      +'<td style="font-size:11px">'+esc(x.ren.slice().sort((a,b)=>a-b).join(', '))+(x.desc.length?'<div style="color:var(--muted)">'+esc(x.desc.slice(0,2).join(' · ')+(x.desc.length>2?' …':''))+'</div>':'')+'</td>'
+      +'<td style="text-align:right;white-space:nowrap">'+fmtNum(x.imp,2)+'</td>'
+      +'<td style="font-size:11px">'+esc(x.aux)+'</td><td style="font-size:11px">'+esc(x.eoc)+'</td><td style="font-size:11px">'+esc(x.pago)+'</td></tr>').join('');
+  const total=shown.reduce((a,x)=>a+x.imp,0);
+  const vacio=!shown.length ? '<div class="empty" style="padding:14px 20px">'+(all.length ? (FSR_SOLO_MIAS?'No hay facturas sin remito de OC tuyas ('+esc(MI_NOMBRE)+')':'No hay facturas sin remito')+(xlfHasAny('fsr')?' con los filtros actuales':'')+'.' : 'No hay facturas sin remito en el Informe OC importado. ✓')+'</div>' : '';
+  return '<div class="card">'+header
+    +_spTools('fsrTabla','fsr','Buscar comprador, proveedor, OC o factura…', btnMias)
+    +'<table class="grid" id="fsrTabla" style="font-size:12px"><thead><tr>'+_spTh('fsr','Comprador','comp','comp')+_spTh('fsr','Proveedor','prov','prov')+_spTh('fsr','OC','oc','oc')
+    +_spTh('fsr','Emisión OC','__fecha__','fe')+_spTh('fsr','Factura','fac','fac')+_spTh('fsr','Renglones',null,'ren')+_spTh('fsr','Importe neto',null,'imp')
+    +_spTh('fsr','Aux.','aux','aux')+_spTh('fsr','Estado OC','eoc','eoc')+_spTh('fsr','Estado factura (Tango)','pago','pago')+'</tr></thead>'
+    +'<tbody>'+filas+'</tbody>'
+    +'<tfoot><tr><td colspan="6" style="text-align:right;font-weight:700">Total ('+shown.length+(shown.length!==all.length?' de '+all.length:'')+')</td><td style="text-align:right;font-weight:700;white-space:nowrap">'+fmtNum(total,2)+'</td><td colspan="3"></td></tr></tfoot></table>'+vacio+'</div>';
+}
+window.facturasSinRemitoView=facturasSinRemitoView;
 let SPR_ROWS=[];
 let SPR_SOLO_MIAS=false;
 function sprToggleMias(){ SPR_SOLO_MIAS=!SPR_SOLO_MIAS; renderSolicitudesPago(); }
